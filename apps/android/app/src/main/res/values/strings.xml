@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Renaming the app: change this (and the Windows APP_NAME constant). -->
+    <string name="app_name">Twyn</string>
+    <string name="share_label">Send to PC</string>
+    <string name="tile_label">Send clipboard</string>
+    <string name="widget_description">Connection status and quick actions</string>
+    <string name="channel_link">Connection (silent)</string>
+    <string name="channel_files">Files</string>
+</resources>

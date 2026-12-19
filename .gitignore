@@ -1,0 +1,36 @@
+# Build output
+target/
+dist/
+build/
+apps/windows/dist/
+apps/windows/src-tauri/gen/
+# Written by the release workflow
+apps/windows/src-tauri/tauri.release.conf.json
+
+# Generated from Rust during the Android build (scripts/build-android.ps1 or Gradle)
+apps/android/app/src/main/jniLibs/
+apps/android/app/src/main/java/uniffi/
+
+# Dependencies and tool caches
+node_modules/
+.gradle/
+.kotlin/
+.wrangler/
+.dev.vars*
+
+# Machine-specific settings
+local.properties
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+
+# Secrets: never commit signing keys
+*.jks
+*.keystore
+*.key
+*.key.pub
+keystore.properties
+.env
+.env.*
