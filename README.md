@@ -5,6 +5,8 @@ Twyn connects your Android phone and your Windows PC.
 - See your phone's notifications on the PC. Reply to messages from the PC.
 - Send files both ways. Photos land in your Gallery.
 - Share the clipboard. Copy on one device, paste on the other.
+- Screenshots go straight to the other device's clipboard. Take one, then paste. You can turn this off on each side.
+- See image previews in your transfers and history.
 - Use your phone as a touchpad and keyboard for the PC.
 - Search everything you sent in the history.
 
@@ -84,12 +86,13 @@ The phone app asks for each permission with a short explanation. All of them are
 | Notification access | To send your phone's notifications to the PC | During setup. Android opens a settings page. |
 | Unrestricted battery | So Samsung and other phones don't stop Twyn in the background | During setup |
 | Nearby Wi-Fi devices | To join the PC's own Wi-Fi when there is no network | Only when you tap **Connect directly** |
+| Photos (all photos) | To notice new screenshots and send them to the PC | Only when you turn on **Send screenshots to the PC**. Choose "Allow all": with limited access Android hides new screenshots. |
 
 Twyn also uses network access, local network discovery and a "connected device" background service. Android grants these at install without asking.
 
-Twyn does **not** need your camera (the QR scanner is part of Google Play services), location, contacts, storage or Bluetooth.
+Twyn does **not** need your camera (the QR scanner is part of Google Play services), location, contacts or Bluetooth. It only reads your photos if you turn on sending screenshots, and then only looks at new screenshots.
 
-One Android rule to know: apps can only read the clipboard while they are on screen. To send your phone's clipboard to the PC, tap the **Send clipboard** tile in Quick Settings, use the widget, or tap the button in the app. The other direction, PC to phone, works in the background.
+One Android rule to know: apps can only read the clipboard while they are on screen. To send your phone's clipboard to the PC, tap the **Send clipboard** tile in Quick Settings, use the widget, or tap the button in the app. The other direction, PC to phone, works in the background. Screenshots are the exception: with the setting on, a new screenshot goes to the PC on its own.
 
 ## Building from source
 

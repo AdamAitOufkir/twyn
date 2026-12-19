@@ -16,20 +16,41 @@ pub type TransferId = [u8; 16];
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Message {
     /// PC → phone, first message after a successful pairing handshake.
-    PairingAccept { device: DeviceInfo, wifi_direct: Option<WifiDirectCredentials> },
+    PairingAccept {
+        device: DeviceInfo,
+        wifi_direct: Option<WifiDirectCredentials>,
+    },
     /// First message of every session, both directions.
-    Hello { protocol: u16, app_version: String },
-    Ping { nonce: u32 },
-    Pong { nonce: u32 },
+    Hello {
+        protocol: u16,
+        app_version: String,
+    },
+    Ping {
+        nonce: u32,
+    },
+    Pong {
+        nonce: u32,
+    },
 
     /// A notification posted on the sender (phone app notification or PC event).
     Notification(Notification),
     /// The notification was dismissed on the sender; remove it on the receiver.
-    NotificationRemoved { key: String },
+    NotificationRemoved {
+        key: String,
+    },
     /// Receiver dismissed it; ask the sender to dismiss the original.
-    NotificationDismiss { key: String },
-    NotificationAction { key: String, action_id: String },
-    NotificationReply { key: String, action_id: String, text: String },
+    NotificationDismiss {
+        key: String,
+    },
+    NotificationAction {
+        key: String,
+        action_id: String,
+    },
+    NotificationReply {
+        key: String,
+        action_id: String,
+        text: String,
+    },
 
     Clipboard(ClipboardItem),
     File(FileMessage),
@@ -50,16 +71,20 @@ pub struct DeviceStatus {
 
 impl Message {
     /// Kinds that may be stored by the relay while the peer is offline.
-    /// Files and input are live-only.
+    /// Files, input and images too big for a mail item are live-only.
     pub fn is_mailable(&self) -> bool {
-        matches!(
-            self,
+        match self {
+            Message::Clipboard(ClipboardItem {
+                content: ClipboardContent::Image { data, .. },
+                ..
+            }) => data.len() + 1024 <= crate::mail::MAX_MAIL_SIZE,
             Message::Notification(_)
-                | Message::NotificationRemoved { .. }
-                | Message::NotificationDismiss { .. }
-                | Message::Clipboard(_)
-                | Message::Unpair
-        )
+            | Message::NotificationRemoved { .. }
+            | Message::NotificationDismiss { .. }
+            | Message::Clipboard(_)
+            | Message::Unpair => true,
+            _ => false,
+        }
     }
 }
 
@@ -105,14 +130,42 @@ pub enum ClipboardContent {
 /// new Offer of the same id and Accept{resume_from = bytes already on disk}.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum FileMessage {
-    Offer { id: TransferId, name: String, size: u64, mime: Option<String>, modified_ms: Option<u64> },
-    Accept { id: TransferId, resume_from: u64 },
-    Reject { id: TransferId, reason: String },
-    Chunk { id: TransferId, offset: u64, data: Vec<u8> },
-    Ack { id: TransferId, received: u64 },
-    Complete { id: TransferId, sha256: [u8; 32] },
-    Verified { id: TransferId, ok: bool },
-    Cancel { id: TransferId, reason: String },
+    Offer {
+        id: TransferId,
+        name: String,
+        size: u64,
+        mime: Option<String>,
+        modified_ms: Option<u64>,
+    },
+    Accept {
+        id: TransferId,
+        resume_from: u64,
+    },
+    Reject {
+        id: TransferId,
+        reason: String,
+    },
+    Chunk {
+        id: TransferId,
+        offset: u64,
+        data: Vec<u8>,
+    },
+    Ack {
+        id: TransferId,
+        received: u64,
+    },
+    Complete {
+        id: TransferId,
+        sha256: [u8; 32],
+    },
+    Verified {
+        id: TransferId,
+        ok: bool,
+    },
+    Cancel {
+        id: TransferId,
+        reason: String,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -158,11 +211,26 @@ pub mod modifiers {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum InputEvent {
     /// Relative pointer motion in device-independent pixels.
-    Move { dx: f32, dy: f32 },
-    Scroll { dx: f32, dy: f32 },
-    Button { button: MouseButton, pressed: bool },
-    Click { button: MouseButton, count: u8 },
-    Key { key: SpecialKey, modifiers: u8 },
+    Move {
+        dx: f32,
+        dy: f32,
+    },
+    Scroll {
+        dx: f32,
+        dy: f32,
+    },
+    Button {
+        button: MouseButton,
+        pressed: bool,
+    },
+    Click {
+        button: MouseButton,
+        count: u8,
+    },
+    Key {
+        key: SpecialKey,
+        modifiers: u8,
+    },
     Text(String),
 }
 
@@ -182,6 +250,27 @@ mod tests {
     fn mailable_kinds() {
         assert!(Message::Unpair.is_mailable());
         assert!(!Message::Input(InputEvent::Text("x".into())).is_mailable());
-        assert!(!Message::File(FileMessage::Cancel { id: [0; 16], reason: String::new() }).is_mailable());
+        assert!(
+            !Message::File(FileMessage::Cancel {
+                id: [0; 16],
+                reason: String::new()
+            })
+            .is_mailable()
+        );
+        let img = |n: usize| {
+            Message::Clipboard(ClipboardItem {
+                id: [0; 16],
+                copied_at_ms: 0,
+                content: ClipboardContent::Image {
+                    mime: "image/png".into(),
+                    data: vec![0; n],
+                },
+            })
+        };
+        assert!(
+            img(10_000).is_mailable(),
+            "a small image fits in a mail item"
+        );
+        assert!(!img(3_000_000).is_mailable(), "a screenshot must go live");
     }
 }

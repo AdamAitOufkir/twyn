@@ -35,10 +35,16 @@ use crate::framing::{FrameSource, StreamSink, StreamTransport};
 use crate::history::{History, HistoryItem, HistoryKind};
 use crate::identity::{DeviceId, DeviceInfo, Identity, Platform};
 use crate::mail::{open_mail, seal_mail};
-use crate::pairing::{PairedPeer, PairingHost, PairingOffer, WifiDirectCredentials, accept_pairing, pair_with_offer};
-use crate::protocol::{ClipboardContent, FileMessage, Message, PROTOCOL_VERSION, TransferId};
+use crate::pairing::{
+    PairedPeer, PairingHost, PairingOffer, WifiDirectCredentials, accept_pairing, pair_with_offer,
+};
+use crate::protocol::{
+    ClipboardContent, ClipboardItem, FileMessage, Message, PROTOCOL_VERSION, TransferId,
+};
 use crate::relay::{RelayClient, RelayEvent, RelayLive, RelaySink, relay_initiator};
-use crate::session::{ChannelRx, ChannelTx, Preamble, SecureChannel, accept_session, connect_session, read_preamble};
+use crate::session::{
+    ChannelRx, ChannelTx, Preamble, SecureChannel, accept_session, connect_session, read_preamble,
+};
 use crate::transfer::{
     CHUNK, FileSource, FileStore, Receiver, TransferEvent, TransferState, WINDOW, hash_prefix,
 };
@@ -101,7 +107,13 @@ pub struct NodeConfig {
 }
 
 impl NodeConfig {
-    pub fn new(data_dir: impl Into<PathBuf>, device_name: &str, platform: Platform, role: Role, files: Arc<dyn FileStore>) -> Self {
+    pub fn new(
+        data_dir: impl Into<PathBuf>,
+        device_name: &str,
+        platform: Platform,
+        role: Role,
+        files: Arc<dyn FileStore>,
+    ) -> Self {
         Self {
             data_dir: data_dir.into(),
             device_name: device_name.into(),
@@ -125,9 +137,42 @@ pub trait NodeEvents: Send + Sync + 'static {
     /// Notifications, clipboard, input, replies… (not file transfer messages).
     fn message(&self, peer: &DeviceInfo, msg: &Message) {}
     fn transfer(&self, peer: &DeviceInfo, ev: &TransferEvent) {}
+    /// A history item was added or changed (finished transfer, new preview).
     fn history_added(&self, item: &HistoryItem) {}
+    /// Make a small JPEG preview (about 160 px on the long side) of an image, or
+    /// `None`. Runs on a blocking thread, so it may take a moment. The node
+    /// stores the result with the history item.
+    fn thumbnail(&self, src: ThumbSource<'_>) -> Option<Vec<u8>> {
+        None
+    }
     fn paired(&self, peer: &DeviceInfo) {}
     fn unpaired(&self, peer: &DeviceInfo) {}
+}
+
+/// What to make a preview from.
+#[derive(Clone, Copy, Debug)]
+pub enum ThumbSource<'a> {
+    /// Encoded image bytes (a clipboard image).
+    Image(&'a [u8]),
+    /// A received or sent file: a path, or a content URI on Android.
+    Location(&'a str),
+}
+
+enum ThumbJob {
+    Image(Vec<u8>),
+    Location(String),
+}
+
+/// File names worth previewing.
+pub fn is_image_name(name: &str) -> bool {
+    let ext = name
+        .rsplit_once('.')
+        .map(|(_, e)| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    matches!(
+        ext.as_str(),
+        "jpg" | "jpeg" | "png" | "webp" | "gif" | "bmp" | "heic" | "heif" | "avif"
+    )
 }
 
 type SealedMail = ([u8; 16], Vec<u8>);
@@ -240,7 +285,10 @@ impl Node {
         write_atomic(&id_path, &me.to_bytes()?)?;
 
         let wifi_path = cfg.data_dir.join("wifi-direct.bin");
-        let wifi = match std::fs::read(&wifi_path).ok().and_then(|b| postcard::from_bytes(&b).ok()) {
+        let wifi = match std::fs::read(&wifi_path)
+            .ok()
+            .and_then(|b| postcard::from_bytes(&b).ok())
+        {
             Some(w) => w,
             None => {
                 let r: [u8; 12] = random_bytes()?;
@@ -306,7 +354,8 @@ impl Node {
                     let t = tokio::spawn(accept_loop(inner.clone(), l));
                     inner.tasks.lock().unwrap().push(t.abort_handle());
                     if inner.cfg.mdns {
-                        *inner.mdns.lock().unwrap() = lan::advertise(inner.me.id(), &inner.me.info.name, port);
+                        *inner.mdns.lock().unwrap() =
+                            lan::advertise(inner.me.id(), &inner.me.info.name, port);
                     }
                 }
                 for p in inner.peer_list() {
@@ -341,7 +390,11 @@ impl Node {
     }
 
     pub fn peers(&self) -> Vec<(DeviceInfo, LinkState)> {
-        self.0.peer_list().into_iter().map(|p| (p.info.clone(), self.0.state(p.info.id))).collect()
+        self.0
+            .peer_list()
+            .into_iter()
+            .map(|p| (p.info.clone(), self.0.state(p.info.id)))
+            .collect()
     }
 
     pub fn state(&self, peer: DeviceId) -> LinkState {
@@ -385,10 +438,18 @@ impl Node {
     pub async fn pair(&self, qr: &str) -> Result<DeviceInfo> {
         let inner = &self.0;
         let offer = PairingOffer::from_qr_string(qr)?;
-        let lan_addrs = if inner.cfg.lan { offer.lan_addrs.clone() } else { vec![] };
+        let lan_addrs = if inner.cfg.lan {
+            offer.lan_addrs.clone()
+        } else {
+            vec![]
+        };
         if let Some((s, addr)) = lan::race_connect(lan_addrs, Duration::from_secs(2)).await {
-            let (mut peer, ch) =
-                timeout(HANDSHAKE, pair_with_offer(StreamTransport::new(s), &inner.me, &offer)).await.map_err(|_| Error::Closed)??;
+            let (mut peer, ch) = timeout(
+                HANDSHAKE,
+                pair_with_offer(StreamTransport::new(s), &inner.me, &offer),
+            )
+            .await
+            .map_err(|_| Error::Closed)??;
             peer.lan_addrs.retain(|a| *a != addr);
             peer.lan_addrs.insert(0, addr);
             let info = peer.info.clone();
@@ -396,13 +457,18 @@ impl Node {
             inner.install_tcp(info.id, ch);
             return Ok(info);
         }
-        let url = offer.relay_url.clone().ok_or(Error::Relay("PC not reachable on this network".into()))?;
+        let url = offer
+            .relay_url
+            .clone()
+            .ok_or(Error::Relay("PC not reachable on this network".into()))?;
         let mut c = RelayClient::connect_room(&url, &offer.relay_room(), inner.me.id()).await?;
         let mut seen = vec![];
         if !c.wait_for_peer(Duration::from_secs(10), &mut seen).await {
             return Err(Error::Relay("PC is not showing its pairing code".into()));
         }
-        let (peer, _ch) = timeout(HANDSHAKE, pair_with_offer(c.live(), &inner.me, &offer)).await.map_err(|_| Error::Closed)??;
+        let (peer, _ch) = timeout(HANDSHAKE, pair_with_offer(c.live(), &inner.me, &offer))
+            .await
+            .map_err(|_| Error::Closed)??;
         let info = peer.info.clone();
         inner.add_peer(peer);
         drop(c);
@@ -421,7 +487,9 @@ impl Node {
         if inner.link_path(peer) == Some(PathKind::Lan) {
             return inner.state(peer);
         }
-        let Some(p) = inner.peer(peer) else { return LinkState::Offline };
+        let Some(p) = inner.peer(peer) else {
+            return LinkState::Offline;
+        };
         if inner.link_path(peer).is_none() {
             inner.set_state(peer, LinkState::Connecting);
         }
@@ -431,19 +499,31 @@ impl Node {
         if inner.cfg.lan {
             let mut cands = p.lan_addrs.clone();
             cands.extend(inner.candidates.lock().unwrap().iter().copied());
-            let browse = inner.cfg.mdns.then(|| tokio::task::spawn_blocking(move || lan::browse_for(peer, MDNS_WAIT)));
+            let browse = inner
+                .cfg
+                .mdns
+                .then(|| tokio::task::spawn_blocking(move || lan::browse_for(peer, MDNS_WAIT)));
             hit = lan::race_connect(cands, DIAL).await;
             if hit.is_none()
-                && let Some(Ok(found)) = match browse { Some(b) => Some(b.await), None => None } {
-                    hit = lan::race_connect(found, DIAL).await;
+                && let Some(Ok(found)) = match browse {
+                    Some(b) => Some(b.await),
+                    None => None,
                 }
+            {
+                hit = lan::race_connect(found, DIAL).await;
+            }
         }
         if let Some((s, addr)) = hit
-            && let Ok(Ok(ch)) = timeout(HANDSHAKE, connect_session(StreamTransport::new(s), &inner.me, &p)).await {
-                inner.remember_addr(peer, addr);
-                inner.install_tcp(peer, ch);
-                return inner.state(peer);
-            }
+            && let Ok(Ok(ch)) = timeout(
+                HANDSHAKE,
+                connect_session(StreamTransport::new(s), &inner.me, &p),
+            )
+            .await
+        {
+            inner.remember_addr(peer, addr);
+            inner.install_tcp(peer, ch);
+            return inner.state(peer);
+        }
 
         // 2. Relay.
         if inner.link_path(peer) == Some(PathKind::Relay) {
@@ -551,6 +631,7 @@ impl Node {
             title: src.name(),
             detail: format!("Sending · {}", human_size(src.size())),
             payload: String::new(),
+            has_thumb: false,
         })?;
         inner.ev.history_added(&item);
         inner.transfer_history.lock().unwrap().insert(id, item.id);
@@ -560,7 +641,10 @@ impl Node {
 
     pub fn cancel_transfer(&self, id: TransferId) {
         if let Some(tx) = self.0.outgoing.lock().unwrap().get(&id) {
-            let _ = tx.send(FileMessage::Cancel { id, reason: "cancelled".into() });
+            let _ = tx.send(FileMessage::Cancel {
+                id,
+                reason: "cancelled".into(),
+            });
         }
     }
 
@@ -595,7 +679,12 @@ impl Inner {
     }
 
     fn peer(&self, id: DeviceId) -> Option<PairedPeer> {
-        self.peers.lock().unwrap().iter().find(|p| p.info.id == id).cloned()
+        self.peers
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|p| p.info.id == id)
+            .cloned()
     }
 
     fn peer_name(&self, id: DeviceId) -> String {
@@ -659,15 +748,19 @@ impl Inner {
     }
 
     fn state(&self, id: DeviceId) -> LinkState {
-        self.states.lock().unwrap().get(&id).copied().unwrap_or(LinkState::Offline)
+        self.states
+            .lock()
+            .unwrap()
+            .get(&id)
+            .copied()
+            .unwrap_or(LinkState::Offline)
     }
 
     fn set_state(&self, id: DeviceId, s: LinkState) {
         let changed = self.states.lock().unwrap().insert(id, s) != Some(s);
-        if changed
-            && let Some(p) = self.peer(id) {
-                self.ev.link_changed(&p.info, s);
-            }
+        if changed && let Some(p) = self.peer(id) {
+            self.ev.link_changed(&p.info, s);
+        }
     }
 
     fn link_path(&self, id: DeviceId) -> Option<PathKind> {
@@ -717,7 +810,11 @@ impl Inner {
         }
     }
 
-    fn install_tcp(self: &Arc<Self>, peer: DeviceId, ch: SecureChannel<StreamTransport<TcpStream>>) {
+    fn install_tcp(
+        self: &Arc<Self>,
+        peer: DeviceId,
+        ch: SecureChannel<StreamTransport<TcpStream>>,
+    ) {
         let (tx, rx) = ch.split();
         self.install(peer, PathKind::Lan, AnyTx::Tcp(tx), rx);
     }
@@ -727,7 +824,13 @@ impl Inner {
         self.install(peer, PathKind::Relay, AnyTx::Relay(tx), rx);
     }
 
-    fn install<S: FrameSource>(self: &Arc<Self>, peer: DeviceId, path: PathKind, tx: AnyTx, mut rx: ChannelRx<S>) {
+    fn install<S: FrameSource>(
+        self: &Arc<Self>,
+        peer: DeviceId,
+        path: PathKind,
+        tx: AnyTx,
+        mut rx: ChannelRx<S>,
+    ) {
         let epoch = self.epoch.fetch_add(1, Ordering::SeqCst) + 1;
         let last_rx = Arc::new(AtomicU64::new(now_ms()));
         let last_tx = Arc::new(AtomicU64::new(now_ms()));
@@ -744,13 +847,25 @@ impl Inner {
         });
         let mut tasks = vec![reader.abort_handle()];
         match (self.cfg.role, path) {
-            (Role::Hub, PathKind::Lan) => tasks.push(tokio::spawn(keepalive(self.clone(), peer, epoch)).abort_handle()),
+            (Role::Hub, PathKind::Lan) => {
+                tasks.push(tokio::spawn(keepalive(self.clone(), peer, epoch)).abort_handle())
+            }
             (Role::Satellite, PathKind::Relay) => {
                 tasks.push(tokio::spawn(relay_idle_watch(self.clone(), peer, epoch)).abort_handle())
             }
             _ => {}
         }
-        let old = self.links.lock().unwrap().insert(peer, Link { epoch, path, tx: tx.clone(), tasks, last_rx, last_tx });
+        let old = self.links.lock().unwrap().insert(
+            peer,
+            Link {
+                epoch,
+                path,
+                tx: tx.clone(),
+                tasks,
+                last_rx,
+                last_tx,
+            },
+        );
         drop(old);
         if self.cfg.role == Role::Satellite && path == PathKind::Lan {
             // On the LAN the relay socket is pure battery cost.
@@ -759,7 +874,10 @@ impl Inner {
         self.set_state(peer, LinkState::Connected(path));
         self.link_up.notify_waiters();
         tokio::spawn(async move {
-            let hello = Message::Hello { protocol: PROTOCOL_VERSION, app_version: env!("CARGO_PKG_VERSION").into() };
+            let hello = Message::Hello {
+                protocol: PROTOCOL_VERSION,
+                app_version: env!("CARGO_PKG_VERSION").into(),
+            };
             let _ = tx.lock().await.send(&hello).await;
         });
     }
@@ -794,9 +912,21 @@ impl Inner {
 
     /// Is the LAN link still alive? Ping and wait briefly for any reply.
     async fn probe(&self, peer: DeviceId) -> bool {
-        let Some(last_rx) = self.links.lock().unwrap().get(&peer).map(|l| l.last_rx.clone()) else { return false };
+        let Some(last_rx) = self
+            .links
+            .lock()
+            .unwrap()
+            .get(&peer)
+            .map(|l| l.last_rx.clone())
+        else {
+            return false;
+        };
         let sent = now_ms();
-        if self.send_live(peer, &Message::Ping { nonce: sent as u32 }).await.is_err() {
+        if self
+            .send_live(peer, &Message::Ping { nonce: sent as u32 })
+            .await
+            .is_err()
+        {
             return false;
         }
         for _ in 0..30 {
@@ -832,7 +962,9 @@ impl Inner {
         }
         let (replies, event) = {
             let mut rs = self.receivers.lock().unwrap();
-            rs.entry(peer).or_insert_with(|| Receiver::new(self.cfg.files.clone())).handle(fm)
+            rs.entry(peer)
+                .or_insert_with(|| Receiver::new(self.cfg.files.clone()))
+                .handle(fm)
         };
         for r in replies {
             let _ = self.send_live(peer, &Message::File(r)).await;
@@ -858,6 +990,7 @@ impl Inner {
                     title: e.name.clone(),
                     detail: format!("Receiving · {}", human_size(e.size)),
                     payload: String::new(),
+                    has_thumb: false,
                 })
                 .ok()
                 .map(|item| {
@@ -871,12 +1004,21 @@ impl Inner {
             let verb = if e.incoming { "Received" } else { "Sent" };
             match &e.state {
                 TransferState::Done { location } => {
-                    let _ = self.history.update(h, &format!("{verb} · {}", human_size(e.size)), location.as_deref().unwrap_or(""));
+                    let _ = self.history.update(
+                        h,
+                        &format!("{verb} · {}", human_size(e.size)),
+                        location.as_deref().unwrap_or(""),
+                    );
                     self.transfer_history.lock().unwrap().remove(&e.id);
+                    self.history_changed(h);
+                    if let Some(loc) = location.as_ref().filter(|_| is_image_name(&e.name)) {
+                        self.thumb_later(h, ThumbJob::Location(loc.clone()));
+                    }
                 }
                 TransferState::Failed(reason) => {
                     let _ = self.history.update(h, &format!("Failed · {reason}"), "");
                     self.transfer_history.lock().unwrap().remove(&e.id);
+                    self.history_changed(h);
                 }
                 TransferState::Active => {}
             }
@@ -893,29 +1035,84 @@ impl Inner {
                 incoming: true,
                 peer: from.name.clone(),
                 at_ms: now_ms(),
-                title: if n.title.is_empty() { n.app_name.clone() } else { n.title.clone() },
+                title: if n.title.is_empty() {
+                    n.app_name.clone()
+                } else {
+                    n.title.clone()
+                },
                 detail: format!("{} · {}", n.app_name, n.body),
                 payload: n.key.clone(),
+                has_thumb: false,
             }),
             _ => None,
         };
         if let Some(i) = item.and_then(|i| self.history.add(i).ok()) {
             self.ev.history_added(&i);
+            self.clip_thumb(i.id, m);
         }
     }
 
     fn record_outgoing(&self, to: DeviceId, m: &Message) {
         if let Message::Clipboard(c) = m
-            && let Some(i) = clip_item(c, false, &self.peer_name(to)).and_then(|i| self.history.add(i).ok()) {
-                self.ev.history_added(&i);
+            && let Some(i) =
+                clip_item(c, false, &self.peer_name(to)).and_then(|i| self.history.add(i).ok())
+        {
+            self.ev.history_added(&i);
+            self.clip_thumb(i.id, m);
+        }
+    }
+
+    fn clip_thumb(&self, id: i64, m: &Message) {
+        if let Message::Clipboard(ClipboardItem {
+            content: ClipboardContent::Image { data, .. },
+            ..
+        }) = m
+        {
+            self.thumb_later(id, ThumbJob::Image(data.clone()));
+        }
+    }
+
+    fn history_changed(&self, id: i64) {
+        if let Ok(Some(item)) = self.history.get(id) {
+            self.ev.history_added(&item);
+        }
+    }
+
+    /// Ask the app for a preview off the async threads, then store it.
+    fn thumb_later(&self, id: i64, job: ThumbJob) {
+        let Some(me) = self.this.lock().unwrap().upgrade() else {
+            return;
+        };
+        let Ok(rt) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        rt.spawn_blocking(move || {
+            let src = match &job {
+                ThumbJob::Image(d) => ThumbSource::Image(d),
+                ThumbJob::Location(l) => ThumbSource::Location(l),
+            };
+            let thumb =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| me.ev.thumbnail(src)))
+                    .ok()
+                    .flatten();
+            if let Some(t) = thumb
+                && me.history.set_thumb(id, &t).unwrap_or(false)
+            {
+                me.history_changed(id);
             }
+        });
     }
 
     // ---- relay -------------------------------------------------------------
 
     fn start_hub_relay(self: &Arc<Self>, id: DeviceId) {
         let t = tokio::spawn(hub_relay_loop(self.clone(), id));
-        if let Some(old) = self.relay_tasks.lock().unwrap().insert(id, t.abort_handle()) {
+        if let Some(old) = self
+            .relay_tasks
+            .lock()
+            .unwrap()
+            .insert(id, t.abort_handle())
+        {
             old.abort();
         }
     }
@@ -926,7 +1123,9 @@ impl Inner {
             return Ok(c.clone());
         }
         let p = self.peer(peer).ok_or(Error::UnknownPeer)?;
-        let url = self.relay_url(&p).ok_or(Error::Relay("no relay configured".into()))?;
+        let url = self
+            .relay_url(&p)
+            .ok_or(Error::Relay("no relay configured".into()))?;
         let mut c = RelayClient::connect(&url, &p.pair_secret, self.me.id()).await?;
         let events = c.take_events().expect("fresh client");
         let c = Arc::new(c);
@@ -940,7 +1139,12 @@ impl Inner {
 
     /// Handles relay events. Holds the client weakly so dropping it from `relays`
     /// really closes the socket (and ends this loop).
-    async fn relay_pump(self: Arc<Self>, peer: DeviceId, c: Weak<RelayClient>, mut events: mpsc::UnboundedReceiver<RelayEvent>) {
+    async fn relay_pump(
+        self: Arc<Self>,
+        peer: DeviceId,
+        c: Weak<RelayClient>,
+        mut events: mpsc::UnboundedReceiver<RelayEvent>,
+    ) {
         while let Some(e) = events.recv().await {
             let Some(client) = c.upgrade() else { break };
             match e {
@@ -969,7 +1173,10 @@ impl Inner {
             }
         }
         let mut relays = self.relays.lock().unwrap();
-        if relays.get(&peer).is_some_and(|x| std::ptr::eq(Arc::as_ptr(x), c.as_ptr())) {
+        if relays
+            .get(&peer)
+            .is_some_and(|x| std::ptr::eq(Arc::as_ptr(x), c.as_ptr()))
+        {
             relays.remove(&peer);
         }
     }
@@ -999,10 +1206,20 @@ impl Inner {
     }
 
     fn flush_mail(&self, peer: DeviceId, c: &RelayClient) {
-        let items = self.pending_mail.lock().unwrap().remove(&peer).unwrap_or_default();
+        let items = self
+            .pending_mail
+            .lock()
+            .unwrap()
+            .remove(&peer)
+            .unwrap_or_default();
         for (id, sealed) in items {
             if c.send_mail(id, &sealed).is_err() {
-                self.pending_mail.lock().unwrap().entry(peer).or_default().push((id, sealed));
+                self.pending_mail
+                    .lock()
+                    .unwrap()
+                    .entry(peer)
+                    .or_default()
+                    .push((id, sealed));
             }
         }
     }
@@ -1029,10 +1246,13 @@ impl Inner {
     }
 }
 
-fn clip_item(c: &crate::protocol::ClipboardItem, incoming: bool, peer: &str) -> Option<HistoryItem> {
+fn clip_item(c: &ClipboardItem, incoming: bool, peer: &str) -> Option<HistoryItem> {
     let (title, payload) = match &c.content {
         ClipboardContent::Text(t) => (t.chars().take(200).collect(), t.clone()),
-        ClipboardContent::Image { data, .. } => (format!("Image · {}", human_size(data.len() as u64)), String::new()),
+        ClipboardContent::Image { data, .. } => (
+            format!("Image · {}", human_size(data.len() as u64)),
+            String::new(),
+        ),
     };
     Some(HistoryItem {
         id: 0,
@@ -1041,8 +1261,13 @@ fn clip_item(c: &crate::protocol::ClipboardItem, incoming: bool, peer: &str) -> 
         peer: peer.to_string(),
         at_ms: now_ms(),
         title,
-        detail: if incoming { format!("Clipboard from {peer}") } else { format!("Clipboard to {peer}") },
+        detail: if incoming {
+            format!("Clipboard from {peer}")
+        } else {
+            format!("Clipboard to {peer}")
+        },
         payload,
+        has_thumb: false,
     })
 }
 
@@ -1062,14 +1287,19 @@ async fn accept_loop(inner: Arc<Inner>, l: TcpListener) {
 
 async fn handle_incoming(inner: Arc<Inner>, s: TcpStream) -> Result<()> {
     let mut t = StreamTransport::new(s);
-    let pre = timeout(Duration::from_secs(10), read_preamble(&mut t)).await.map_err(|_| Error::Closed)??;
+    let pre = timeout(Duration::from_secs(10), read_preamble(&mut t))
+        .await
+        .map_err(|_| Error::Closed)??;
     match pre {
         Preamble::Pairing => {
             let mut guard = inner.pairing.lock().await;
             let host = guard.as_mut().ok_or(Error::PairingExpired)?;
-            let (peer, ch) = timeout(HANDSHAKE, accept_pairing(t, &inner.me, host, Some(inner.wifi.clone())))
-                .await
-                .map_err(|_| Error::Closed)??;
+            let (peer, ch) = timeout(
+                HANDSHAKE,
+                accept_pairing(t, &inner.me, host, Some(inner.wifi.clone())),
+            )
+            .await
+            .map_err(|_| Error::Closed)??;
             *guard = None;
             drop(guard);
             if let Some(task) = inner.pairing_task.lock().unwrap().take() {
@@ -1080,8 +1310,14 @@ async fn handle_incoming(inner: Arc<Inner>, s: TcpStream) -> Result<()> {
             inner.install_tcp(id, ch);
         }
         Preamble::Session { .. } => {
-            let peer = inner.peer_list().into_iter().find(|p| p.matches(&pre)).ok_or(Error::UnknownPeer)?;
-            let ch = timeout(HANDSHAKE, accept_session(t, &inner.me, &pre, &peer)).await.map_err(|_| Error::Closed)??;
+            let peer = inner
+                .peer_list()
+                .into_iter()
+                .find(|p| p.matches(&pre))
+                .ok_or(Error::UnknownPeer)?;
+            let ch = timeout(HANDSHAKE, accept_session(t, &inner.me, &pre, &peer))
+                .await
+                .map_err(|_| Error::Closed)??;
             inner.install_tcp(peer.info.id, ch);
         }
     }
@@ -1091,7 +1327,10 @@ async fn handle_incoming(inner: Arc<Inner>, s: TcpStream) -> Result<()> {
 async fn hub_pair_via_relay(inner: Arc<Inner>, url: String, offer: PairingOffer) -> Result<()> {
     let mut c = RelayClient::connect_room(&url, &offer.relay_room(), inner.me.id()).await?;
     let mut seen = vec![];
-    if !c.wait_for_peer(crate::pairing::PAIRING_TTL, &mut seen).await {
+    if !c
+        .wait_for_peer(crate::pairing::PAIRING_TTL, &mut seen)
+        .await
+    {
         return Ok(());
     }
     let mut live = c.live();
@@ -1100,9 +1339,12 @@ async fn hub_pair_via_relay(inner: Arc<Inner>, url: String, offer: PairingOffer)
     }
     let mut guard = inner.pairing.lock().await;
     let host = guard.as_mut().ok_or(Error::PairingExpired)?;
-    let (peer, _ch) = timeout(HANDSHAKE, accept_pairing(live, &inner.me, host, Some(inner.wifi.clone())))
-        .await
-        .map_err(|_| Error::Closed)??;
+    let (peer, _ch) = timeout(
+        HANDSHAKE,
+        accept_pairing(live, &inner.me, host, Some(inner.wifi.clone())),
+    )
+    .await
+    .map_err(|_| Error::Closed)??;
     *guard = None;
     drop(guard);
     inner.add_peer(peer);
@@ -1113,14 +1355,19 @@ async fn hub_relay_loop(inner: Arc<Inner>, id: DeviceId) {
     let mut backoff = Duration::from_secs(2);
     loop {
         let Some(p) = inner.peer(id) else { return };
-        let Some(url) = inner.relay_url(&p) else { return };
+        let Some(url) = inner.relay_url(&p) else {
+            return;
+        };
         if let Ok(mut c) = RelayClient::connect(&url, &p.pair_secret, inner.me.id()).await {
             backoff = Duration::from_secs(2);
             let events = c.take_events().expect("fresh client");
             let c = Arc::new(c);
             inner.relays.lock().unwrap().insert(id, c.clone());
             inner.flush_mail(id, &c);
-            inner.clone().relay_pump(id, Arc::downgrade(&c), events).await;
+            inner
+                .clone()
+                .relay_pump(id, Arc::downgrade(&c), events)
+                .await;
             drop(c);
         }
         tokio::time::sleep(backoff).await;
@@ -1131,7 +1378,13 @@ async fn hub_relay_loop(inner: Arc<Inner>, id: DeviceId) {
 async fn keepalive(inner: Arc<Inner>, peer: DeviceId, epoch: u64) {
     loop {
         tokio::time::sleep(KEEPALIVE).await;
-        let Some(last_rx) = inner.links.lock().unwrap().get(&peer).filter(|l| l.epoch == epoch).map(|l| l.last_rx.clone())
+        let Some(last_rx) = inner
+            .links
+            .lock()
+            .unwrap()
+            .get(&peer)
+            .filter(|l| l.epoch == epoch)
+            .map(|l| l.last_rx.clone())
         else {
             return;
         };
@@ -1139,7 +1392,11 @@ async fn keepalive(inner: Arc<Inner>, peer: DeviceId, epoch: u64) {
             continue; // recent traffic proves the link is alive
         }
         let sent = now_ms();
-        if inner.send_live(peer, &Message::Ping { nonce: sent as u32 }).await.is_err() {
+        if inner
+            .send_live(peer, &Message::Ping { nonce: sent as u32 })
+            .await
+            .is_err()
+        {
             return;
         }
         tokio::time::sleep(PONG_WAIT).await;
@@ -1156,7 +1413,10 @@ async fn relay_idle_watch(inner: Arc<Inner>, peer: DeviceId, epoch: u64) {
         let (lr, lt) = {
             let links = inner.links.lock().unwrap();
             match links.get(&peer) {
-                Some(l) if l.epoch == epoch => (l.last_rx.load(Ordering::SeqCst), l.last_tx.load(Ordering::SeqCst)),
+                Some(l) if l.epoch == epoch => (
+                    l.last_rx.load(Ordering::SeqCst),
+                    l.last_tx.load(Ordering::SeqCst),
+                ),
                 _ => return,
             }
         };
@@ -1175,7 +1435,14 @@ async fn run_outgoing(inner: Arc<Inner>, peer: DeviceId, id: TransferId, src: Ar
     let (tx, mut rx) = mpsc::unbounded_channel();
     inner.outgoing.lock().unwrap().insert(id, tx);
     let (name, size) = (src.name(), src.size());
-    let event = |done: u64, state: TransferState| TransferEvent { id, incoming: false, name: name.clone(), size, done, state };
+    let event = |done: u64, state: TransferState| TransferEvent {
+        id,
+        incoming: false,
+        name: name.clone(),
+        size,
+        done,
+        state,
+    };
 
     let result: std::result::Result<(), String> = async {
         let deadline = tokio::time::Instant::now() + TRANSFER_PATIENCE;
@@ -1193,13 +1460,21 @@ async fn run_outgoing(inner: Arc<Inner>, peer: DeviceId, id: TransferId, src: Ar
                 }
             }
             while rx.try_recv().is_ok() {}
-            let offer = FileMessage::Offer { id, name: name.clone(), size, mime: src.mime(), modified_ms: None };
+            let offer = FileMessage::Offer {
+                id,
+                name: name.clone(),
+                size,
+                mime: src.mime(),
+                modified_ms: None,
+            };
             if inner.send_live(peer, &Message::File(offer)).await.is_err() {
                 continue;
             }
             let resume = loop {
                 match timeout(Duration::from_secs(20), rx.recv()).await {
-                    Ok(Some(FileMessage::Accept { resume_from, .. })) => break resume_from.min(size),
+                    Ok(Some(FileMessage::Accept { resume_from, .. })) => {
+                        break resume_from.min(size);
+                    }
                     Ok(Some(FileMessage::Reject { reason, .. })) => return Err(reason),
                     Ok(Some(FileMessage::Cancel { reason, .. })) => return Err(reason),
                     Ok(Some(_)) => continue,
@@ -1217,7 +1492,15 @@ async fn run_outgoing(inner: Arc<Inner>, peer: DeviceId, id: TransferId, src: Ar
                             inner.transfer_event(peer, event(acked, TransferState::Active));
                         }
                         FileMessage::Cancel { reason, .. } => {
-                            let _ = inner.send_live(peer, &Message::File(FileMessage::Cancel { id, reason: reason.clone() })).await;
+                            let _ = inner
+                                .send_live(
+                                    peer,
+                                    &Message::File(FileMessage::Cancel {
+                                        id,
+                                        reason: reason.clone(),
+                                    }),
+                                )
+                                .await;
                             return Err(reason);
                         }
                         _ => {}
@@ -1242,19 +1525,36 @@ async fn run_outgoing(inner: Arc<Inner>, peer: DeviceId, id: TransferId, src: Ar
                 }
                 hasher.update(&data);
                 let len = data.len() as u64;
-                if inner.send_live(peer, &Message::File(FileMessage::Chunk { id, offset: off, data })).await.is_err() {
+                if inner
+                    .send_live(
+                        peer,
+                        &Message::File(FileMessage::Chunk {
+                            id,
+                            offset: off,
+                            data,
+                        }),
+                    )
+                    .await
+                    .is_err()
+                {
                     continue 'attempt;
                 }
                 off += len;
             }
             let sha256: [u8; 32] = hasher.finalize().into();
-            if inner.send_live(peer, &Message::File(FileMessage::Complete { id, sha256 })).await.is_err() {
+            if inner
+                .send_live(peer, &Message::File(FileMessage::Complete { id, sha256 }))
+                .await
+                .is_err()
+            {
                 continue;
             }
             loop {
                 match timeout(Duration::from_secs(60), rx.recv()).await {
                     Ok(Some(FileMessage::Verified { ok: true, .. })) => return Ok(()),
-                    Ok(Some(FileMessage::Verified { ok: false, .. })) => return Err("verification failed".into()),
+                    Ok(Some(FileMessage::Verified { ok: false, .. })) => {
+                        return Err("verification failed".into());
+                    }
                     Ok(Some(FileMessage::Cancel { reason, .. })) => return Err(reason),
                     Ok(Some(_)) => continue,
                     _ => continue 'attempt,
@@ -1266,8 +1566,20 @@ async fn run_outgoing(inner: Arc<Inner>, peer: DeviceId, id: TransferId, src: Ar
 
     inner.outgoing.lock().unwrap().remove(&id);
     let state = match result {
-        Ok(()) => TransferState::Done { location: None },
+        Ok(()) => TransferState::Done {
+            location: src.location(),
+        },
         Err(r) => TransferState::Failed(r),
     };
-    inner.transfer_event(peer, event(if matches!(state, TransferState::Done { .. }) { size } else { 0 }, state));
+    inner.transfer_event(
+        peer,
+        event(
+            if matches!(state, TransferState::Done { .. }) {
+                size
+            } else {
+                0
+            },
+            state,
+        ),
+    );
 }

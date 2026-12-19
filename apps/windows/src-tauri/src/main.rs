@@ -4,6 +4,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod thumbs;
 mod win;
 
 use std::path::PathBuf;
@@ -90,14 +91,19 @@ struct PairingCode {
 async fn begin_pairing(app: Ctx<'_>) -> Result<PairingCode, String> {
     let node = app.node().ok_or("Still starting, try again in a moment")?;
     let code = node.begin_pairing().await.map_err(|e| e.to_string())?;
-    let qr = qrcode::QrCode::with_error_correction_level(code.as_bytes(), qrcode::EcLevel::M).map_err(|e| e.to_string())?;
+    let qr = qrcode::QrCode::with_error_correction_level(code.as_bytes(), qrcode::EcLevel::M)
+        .map_err(|e| e.to_string())?;
     let svg = qr
         .render::<qrcode::render::svg::Color>()
         .quiet_zone(true)
         .dark_color(qrcode::render::svg::Color("#0E1014"))
         .light_color(qrcode::render::svg::Color("#FFFFFF"))
         .build();
-    Ok(PairingCode { svg, code, expires_at_ms: now_ms() + tandem_core::pairing::PAIRING_TTL.as_millis() as u64 })
+    Ok(PairingCode {
+        svg,
+        code,
+        expires_at_ms: now_ms() + tandem_core::pairing::PAIRING_TTL.as_millis() as u64,
+    })
 }
 
 #[tauri::command]
@@ -121,15 +127,23 @@ fn send_files(app: Ctx, paths: Vec<String>) -> Result<usize, String> {
 #[tauri::command]
 fn cancel_transfer(app: Ctx, id: String) {
     if let (Some(n), Ok(b)) = (app.node(), hex::decode(&id))
-        && let Ok(id) = b.try_into() {
-            n.cancel_transfer(id);
-        }
+        && let Ok(id) = b.try_into()
+    {
+        n.cancel_transfer(id);
+    }
 }
 
 #[tauri::command]
-fn history(app: Ctx, query: String, kind: Option<HistoryKind>, limit: Option<u32>) -> Result<Vec<HistoryItem>, String> {
+fn history(
+    app: Ctx,
+    query: String,
+    kind: Option<HistoryKind>,
+    limit: Option<u32>,
+) -> Result<Vec<HistoryItem>, String> {
     let n = app.node().ok_or("starting")?;
-    n.history().list(&query, kind, limit.unwrap_or(200)).map_err(|e| e.to_string())
+    n.history()
+        .list(&query, kind, limit.unwrap_or(200))
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -141,12 +155,36 @@ fn history_delete(app: Ctx, id: i64) -> Result<(), String> {
 #[tauri::command]
 fn history_clear(app: Ctx) -> Result<(), String> {
     let n = app.node().ok_or("starting")?;
-    n.history().prune(now_ms() + 1, 0).map(|_| ()).map_err(|e| e.to_string())
+    n.history()
+        .prune(now_ms() + 1, 0)
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+/// `/h/<history id>`: a stored history preview. `/f/<url-encoded path>`: a
+/// preview of a finished transfer (only files in the transfer list).
+fn thumb_response(app: &App, path: &str) -> tauri::http::Response<Vec<u8>> {
+    if let Some(id) = path.strip_prefix("/h/").and_then(|s| s.parse::<i64>().ok())
+        && let Some(t) = app
+            .node()
+            .and_then(|n| n.history().thumb(id).ok().flatten())
+    {
+        return thumbs::jpeg(&t, 3600);
+    }
+    if let Some(file) = path.strip_prefix("/f/").and_then(thumbs::percent_decode)
+        && app.is_transfer_location(&file)
+        && let Some(t) = app.file_thumbs.get_or_make(&file)
+    {
+        return thumbs::jpeg(&t, 600);
+    }
+    thumbs::not_found()
 }
 
 #[tauri::command]
 fn copy_text(text: String) {
-    std::thread::spawn(move || win::clipboard::write(&tandem_core::protocol::ClipboardContent::Text(text)));
+    std::thread::spawn(move || {
+        win::clipboard::write(&tandem_core::protocol::ClipboardContent::Text(text))
+    });
 }
 
 #[tauri::command]
@@ -179,10 +217,19 @@ async fn unpair(app: Ctx<'_>, id: String) -> Result<(), String> {
 
 /// From the window's notification panel: reply / action / dismiss.
 #[tauri::command]
-async fn notification_act(app: Ctx<'_>, key: String, action_id: Option<String>, text: Option<String>) -> Result<(), String> {
+async fn notification_act(
+    app: Ctx<'_>,
+    key: String,
+    action_id: Option<String>,
+    text: Option<String>,
+) -> Result<(), String> {
     use win::toast::ToastAction as A;
     let act = match (action_id, text) {
-        (Some(action_id), Some(text)) => A::Reply { key, action_id, text },
+        (Some(action_id), Some(text)) => A::Reply {
+            key,
+            action_id,
+            text,
+        },
         (Some(action_id), None) => A::Action { key, action_id },
         _ => A::Dismissed { key },
     };
@@ -201,27 +248,49 @@ async fn sync_now(app: Ctx<'_>) -> Result<(), String> {
 // ---- tray -----------------------------------------------------------------------
 
 fn tray_icon(connected: bool) -> Image<'static> {
-    let bytes: &'static [u8] =
-        if connected { include_bytes!("../icons/tray.png") } else { include_bytes!("../icons/tray-off.png") };
+    let bytes: &'static [u8] = if connected {
+        include_bytes!("../icons/tray.png")
+    } else {
+        include_bytes!("../icons/tray-off.png")
+    };
     Image::from_bytes(bytes).expect("tray icon")
 }
 
 fn pick_and_send(handle: &AppHandle) {
     let h = handle.clone();
-    handle.dialog().file().set_title("Send files to your phone").pick_files(move |files| {
-        let Some(files) = files else { return };
-        let paths: Vec<PathBuf> = files.into_iter().filter_map(|f| f.into_path().ok()).collect();
-        let app = h.state::<Arc<App>>();
-        if let Err(e) = app.send_files(paths) {
-            app.toasts.info("Couldn't send", &e, None);
-        }
-    });
+    handle
+        .dialog()
+        .file()
+        .set_title("Send files to your phone")
+        .pick_files(move |files| {
+            let Some(files) = files else { return };
+            let paths: Vec<PathBuf> = files
+                .into_iter()
+                .filter_map(|f| f.into_path().ok())
+                .collect();
+            let app = h.state::<Arc<App>>();
+            if let Err(e) = app.send_files(paths) {
+                app.toasts.info("Couldn't send", &e, None);
+            }
+        });
 }
 
 fn setup_tray(handle: &AppHandle, app: &Arc<App>) -> tauri::Result<()> {
     let status = MenuItem::with_id(handle, "status", "Starting…", false, None::<&str>)?;
-    let open = MenuItem::with_id(handle, "open", format!("Open {APP_NAME}"), true, None::<&str>)?;
-    let clip = MenuItem::with_id(handle, "clip", "Send clipboard to phone", true, None::<&str>)?;
+    let open = MenuItem::with_id(
+        handle,
+        "open",
+        format!("Open {APP_NAME}"),
+        true,
+        None::<&str>,
+    )?;
+    let clip = MenuItem::with_id(
+        handle,
+        "clip",
+        "Send clipboard to phone",
+        true,
+        None::<&str>,
+    )?;
     let files = MenuItem::with_id(handle, "files", "Send files…", true, None::<&str>)?;
     let auto = CheckMenuItem::with_id(
         handle,
@@ -231,9 +300,28 @@ fn setup_tray(handle: &AppHandle, app: &Arc<App>) -> tauri::Result<()> {
         app.settings.lock().unwrap().clipboard_auto,
         None::<&str>,
     )?;
-    let quit = MenuItem::with_id(handle, "quit", format!("Quit {APP_NAME}"), true, None::<&str>)?;
+    let quit = MenuItem::with_id(
+        handle,
+        "quit",
+        format!("Quit {APP_NAME}"),
+        true,
+        None::<&str>,
+    )?;
     let sep = || PredefinedMenuItem::separator(handle);
-    let menu = Menu::with_items(handle, &[&status, &sep()?, &open, &clip, &files, &sep()?, &auto, &sep()?, &quit])?;
+    let menu = Menu::with_items(
+        handle,
+        &[
+            &status,
+            &sep()?,
+            &open,
+            &clip,
+            &files,
+            &sep()?,
+            &auto,
+            &sep()?,
+            &quit,
+        ],
+    )?;
 
     let tray = TrayIconBuilder::with_id("main")
         .icon(tray_icon(false))
@@ -268,7 +356,12 @@ fn setup_tray(handle: &AppHandle, app: &Arc<App>) -> tauri::Result<()> {
             }
         })
         .on_tray_icon_event(|tray, ev| {
-            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = ev {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = ev
+            {
                 open_window(tray.app_handle());
             }
         })
@@ -300,7 +393,11 @@ fn handle_args(handle: &AppHandle, args: &[String], first_launch: bool) {
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }
             match app.send_files(paths) {
-                Ok(n) => app.toasts.info(&format!("Sending {n} file{}", if n == 1 { "" } else { "s" }), "Progress is in the app window.", None),
+                Ok(n) => app.toasts.info(
+                    &format!("Sending {n} file{}", if n == 1 { "" } else { "s" }),
+                    "Progress is in the app window.",
+                    None,
+                ),
                 Err(e) => app.toasts.info("Couldn't send", &e, None),
             }
         });
@@ -314,10 +411,20 @@ fn handle_args(handle: &AppHandle, args: &[String], first_launch: bool) {
 
 fn main() {
     let tauri_app = tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|h, argv, _cwd| handle_args(h, &argv, false)))
+        .plugin(tauri_plugin_single_instance::init(|h, argv, _cwd| {
+            handle_args(h, &argv, false)
+        }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        .register_asynchronous_uri_scheme_protocol("thumb", |ctx, req, responder| {
+            let app = ctx.app_handle().state::<Arc<App>>().inner().clone();
+            let path = req.uri().path().to_string();
+            tauri::async_runtime::spawn(async move {
+                let res = tokio::task::spawn_blocking(move || thumb_response(&app, &path)).await;
+                responder.respond(res.unwrap_or_else(|_| thumbs::not_found()));
+            });
+        })
         .invoke_handler(tauri::generate_handler![
             get_state,
             begin_pairing,
@@ -388,14 +495,21 @@ fn main() {
             let args: Vec<String> = std::env::args().collect();
             tauri::async_runtime::spawn(async move {
                 if let Err(e) = a.start_node().await {
-                    a.toasts.info(&format!("{APP_NAME} couldn't start"), &e, None);
+                    a.toasts
+                        .info(&format!("{APP_NAME} couldn't start"), &e, None);
                     return;
                 }
                 let unpaired = a.node().is_some_and(|n| n.peers().is_empty());
                 let h = a.handle.clone();
                 // First run (nothing paired): always show the window so pairing is one step away.
-                let args = if unpaired { vec![args[0].clone()] } else { args };
-                let _ = h.clone().run_on_main_thread(move || handle_args(&h, &args, true));
+                let args = if unpaired {
+                    vec![args[0].clone()]
+                } else {
+                    args
+                };
+                let _ = h
+                    .clone()
+                    .run_on_main_thread(move || handle_args(&h, &args, true));
             });
             let _ = handle.emit("changed", ());
             Ok(())
@@ -405,7 +519,10 @@ fn main() {
 
     tauri_app.run(|_, event| {
         // Closing the window must not quit: the tray service keeps running.
-        if let RunEvent::ExitRequested { api, code: None, .. } = event {
+        if let RunEvent::ExitRequested {
+            api, code: None, ..
+        } = event
+        {
             api.prevent_exit();
         }
     });

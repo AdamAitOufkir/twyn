@@ -46,6 +46,9 @@ impl OutgoingFile for Bytes {
     fn mime(&self) -> Option<String> {
         Some("image/jpeg".into())
     }
+    fn location(&self) -> Option<String> {
+        None
+    }
     fn read_at(&self, offset: u64, len: u32) -> Result<Vec<u8>, TandemError> {
         let o = offset as usize;
         Ok(self.0[o..(o + len as usize).min(self.0.len())].to_vec())
@@ -66,6 +69,9 @@ impl Listener for PhoneTap {
     fn on_history(&self, _: HistoryEntry) {}
     fn on_paired(&self, _: PeerInfo) {}
     fn on_unpaired(&self, _: PeerInfo) {}
+    fn thumbnail(&self, _: ThumbInput) -> Option<Vec<u8>> {
+        None
+    }
 }
 
 struct PcTap(mpsc::UnboundedSender<String>);
@@ -85,7 +91,9 @@ impl NodeEvents for PcTap {
     }
     fn transfer(&self, _: &DeviceInfo, e: &TransferEvent) {
         if let TransferState::Done { location } = &e.state {
-            let _ = self.0.send(format!("file {} {}", e.name, location.is_some()));
+            let _ = self
+                .0
+                .send(format!("file {} {}", e.name, location.is_some()));
         }
     }
 }
@@ -107,7 +115,13 @@ async fn until(rx: &mut mpsc::UnboundedReceiver<String>, want: &str) -> String {
 async fn phone_api_against_pc() {
     let dir = tempfile::tempdir().unwrap();
     let (pc_tx, mut pc_rx) = mpsc::unbounded_channel();
-    let mut cfg = NodeConfig::new(dir.path().join("pc"), "Desk PC", Platform::Windows, Role::Hub, Arc::new(FsFileStore::new(dir.path().join("dl"))));
+    let mut cfg = NodeConfig::new(
+        dir.path().join("pc"),
+        "Desk PC",
+        Platform::Windows,
+        Role::Hub,
+        Arc::new(FsFileStore::new(dir.path().join("dl"))),
+    );
     cfg.lan_port = 0;
     cfg.lan_bind = IpAddr::V4(Ipv4Addr::LOCALHOST);
     cfg.mdns = false;
@@ -115,9 +129,15 @@ async fn phone_api_against_pc() {
 
     let (ph_tx, mut ph_rx) = mpsc::unbounded_channel();
     let files = Arc::new(MemFiles::default());
-    let phone = start_node(dir.path().join("phone").display().to_string(), "Galaxy S26 Ultra".into(), 30, files.clone(), Arc::new(PhoneTap(ph_tx)))
-        .await
-        .unwrap();
+    let phone = start_node(
+        dir.path().join("phone").display().to_string(),
+        "Galaxy S26 Ultra".into(),
+        30,
+        files.clone(),
+        Arc::new(PhoneTap(ph_tx)),
+    )
+    .await
+    .unwrap();
 
     let bad = phone.pair("nonsense".into()).await.unwrap_err();
     assert!(bad.to_string().contains("isn't a pairing code"), "{bad}");
@@ -127,9 +147,18 @@ async fn phone_api_against_pc() {
     assert_eq!(info.name, "Desk PC");
     assert!(info.is_windows);
     until(&mut ph_rx, "link ConnectedLan").await;
-    assert!(phone.direct_wifi().is_some(), "Wi-Fi Direct credentials come with pairing");
+    assert!(
+        phone.direct_wifi().is_some(),
+        "Wi-Fi Direct credentials come with pairing"
+    );
 
-    assert_eq!(phone.send_clipboard_text("hi from android".into()).await.unwrap(), Delivered::Now);
+    assert_eq!(
+        phone
+            .send_clipboard_text("hi from android".into())
+            .await
+            .unwrap(),
+        Delivered::Now
+    );
     until(&mut pc_rx, "clip hi from android").await;
 
     phone
@@ -141,7 +170,11 @@ async fn phone_api_against_pc() {
             body: "Are you coming?".into(),
             posted_at_ms: 1,
             icon_png: None,
-            actions: vec![NotificationAction { id: "0".into(), label: "Reply".into(), is_reply: true }],
+            actions: vec![NotificationAction {
+                id: "0".into(),
+                label: "Reply".into(),
+                is_reply: true,
+            }],
         })
         .await
         .unwrap();
@@ -154,18 +187,31 @@ async fn phone_api_against_pc() {
 
     // PC replies to the notification and sends a file to the phone.
     let phone_id = pc.peers()[0].0.id;
-    pc.send(phone_id, Message::NotificationReply { key: "0|com.whatsapp|1".into(), action_id: "0".into(), text: "On my way".into() })
-        .await
-        .unwrap();
+    pc.send(
+        phone_id,
+        Message::NotificationReply {
+            key: "0|com.whatsapp|1".into(),
+            action_id: "0".into(),
+            text: "On my way".into(),
+        },
+    )
+    .await
+    .unwrap();
     until(&mut ph_rx, "On my way").await;
 
     let src = dir.path().join("report.pdf");
     std::fs::write(&src, vec![9u8; 700_000]).unwrap();
-    pc.send_file(phone_id, Arc::new(tandem_core::transfer::FsFileSource::new(&src).unwrap())).unwrap();
+    pc.send_file(
+        phone_id,
+        Arc::new(tandem_core::transfer::FsFileSource::new(&src).unwrap()),
+    )
+    .unwrap();
     until(&mut ph_rx, "xfer Done Some(\"content://test/1\")").await;
 
     // Phone → PC file through the foreign OutgoingFile trait.
-    phone.send_file(Arc::new(Bytes(vec![1u8; 300_000]))).unwrap();
+    phone
+        .send_file(Arc::new(Bytes(vec![1u8; 300_000])))
+        .unwrap();
     until(&mut pc_rx, "file photo.jpg true").await;
 
     assert!(!phone.history(String::new(), None, 50).is_empty());

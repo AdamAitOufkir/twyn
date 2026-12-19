@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { open } from "@tauri-apps/plugin-dialog";
-  import { api, size, ago } from "./api.js";
+  import { api, size, ago, thumbSrc } from "./api.js";
   import Icon from "./Icon.svelte";
 
   let { view, peer, say, refresh } = $props();
@@ -32,8 +32,8 @@
     }
   }
 
-  async function toggleAuto() {
-    await api.saveSettings({ ...view.settings, clipboard_auto: !view.settings.clipboard_auto });
+  async function toggle(key) {
+    await api.saveSettings({ ...view.settings, [key]: !view.settings[key] });
     refresh();
   }
 
@@ -94,10 +94,17 @@
     <div class="row actions">
       <button onclick={sendClip}><Icon name="clip" size={16} />Send clipboard</button>
       <div class="grow"></div>
-      <label class="row muted small-label">
-        Clipboard sync
+      <label class="row muted small-label" title="Copied text goes both ways">
+        Text
         <span class="switch">
-          <input type="checkbox" checked={view.settings.clipboard_auto} onchange={toggleAuto} />
+          <input type="checkbox" checked={view.settings.clipboard_auto} onchange={() => toggle("clipboard_auto")} />
+          <span></span>
+        </span>
+      </label>
+      <label class="row muted small-label" title="Screenshots and copied images go both ways">
+        Screenshots
+        <span class="switch">
+          <input type="checkbox" checked={view.settings.screenshots} onchange={() => toggle("screenshots")} />
           <span></span>
         </span>
       </label>
@@ -107,7 +114,11 @@
     <div class="card list">
       {#each view.transfers as t (t.id)}
         <div class="item">
-          <div class="ficon" class:in={t.incoming}><Icon name={t.incoming ? "arrowIn" : "arrowOut"} size={16} /></div>
+          {#if t.preview && t.location}
+            <img class="thumb" src={thumbSrc("f", t.location)} alt="" loading="lazy" decoding="async" />
+          {:else}
+            <div class="ficon" class:in={t.incoming}><Icon name={t.incoming ? "arrowIn" : "arrowOut"} size={16} /></div>
+          {/if}
           <div class="grow">
             <div class="ellipsis name">{t.name}</div>
             <div class="small-text muted">
@@ -195,6 +206,7 @@
   .item:first-child, .notif:first-child { border-top: 0; }
   .ficon { width: 32px; height: 32px; border-radius: 8px; display: grid; place-items: center; background: var(--card-2); color: var(--muted); flex: none; }
   .ficon.in { color: var(--accent); background: var(--accent-soft); }
+  .thumb { width: 32px; height: 32px; border-radius: 8px; object-fit: cover; flex: none; background: var(--card-2); }
   .name { font-weight: 500; }
   .small-text { font-size: 12px; }
   .bad { color: var(--bad); }

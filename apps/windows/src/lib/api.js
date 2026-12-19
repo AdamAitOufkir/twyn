@@ -29,6 +29,13 @@ export const REPO = "AdamAitOufkir/twyn";
 export const RELAY_DEPLOY_URL = `https://deploy.workers.cloudflare.com/?url=https://github.com/${REPO}/tree/main/relay`;
 export const RELAY_HELP_URL = `https://github.com/${REPO}#away-from-home-setup`;
 
+// Image previews come from the app's own thumb:// protocol (Windows serves it
+// as http://thumb.localhost). The browser caches them, and only rows on screen load.
+export function thumbSrc(kind, key) {
+  if (window.__twynThumb) return window.__twynThumb(kind, key);
+  return `http://thumb.localhost/${kind}/${encodeURIComponent(key)}`;
+}
+
 export function size(n) {
   if (n >= 1 << 30) return (n / (1 << 30)).toFixed(1) + " GB";
   if (n >= 1 << 20) return (n / (1 << 20)).toFixed(1) + " MB";

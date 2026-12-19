@@ -1,6 +1,6 @@
 <script>
   import { onMount } from "svelte";
-  import { api, ago } from "./api.js";
+  import { api, ago, thumbSrc } from "./api.js";
   import Icon from "./Icon.svelte";
 
   let { say } = $props();
@@ -11,7 +11,8 @@
 
   async function load() {
     try {
-      items = await api.history(query, kind, 300);
+      const all = await api.history(query, kind === "Images" ? null : kind, 300);
+      items = kind === "Images" ? all.filter((it) => it.has_thumb) : all;
     } catch {
       items = [];
     }
@@ -47,7 +48,7 @@
   });
 
   const icon = { File: "file", Clipboard: "clip", Notification: "bell" };
-  const chips = [[null, "All"], ["File", "Files"], ["Clipboard", "Clipboard"], ["Notification", "Notifications"]];
+  const chips = [[null, "All"], ["Images", "Images"], ["File", "Files"], ["Clipboard", "Clipboard"], ["Notification", "Notifications"]];
 
   async function remove(it) {
     await api.historyDelete(it.id);
@@ -81,7 +82,11 @@
   <div class="card list">
     {#each list as it (it.id)}
       <div class="item">
-        <div class="kicon"><Icon name={icon[it.kind]} size={16} /></div>
+        {#if it.has_thumb}
+          <img class="thumb" src={thumbSrc("h", it.id)} alt="" loading="lazy" decoding="async" />
+        {:else}
+          <div class="kicon"><Icon name={icon[it.kind]} size={16} /></div>
+        {/if}
         <div class="grow">
           <div class="ellipsis title selectable">{it.title}</div>
           <div class="ellipsis small muted">{it.incoming ? "From" : "To"} {it.peer} · {it.detail}</div>
@@ -114,6 +119,7 @@
   .item { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-top: 1px solid var(--line); }
   .item:first-child { border-top: 0; }
   .kicon { width: 30px; height: 30px; border-radius: 8px; background: var(--card-2); color: var(--muted); display: grid; place-items: center; flex: none; }
+  .thumb { width: 30px; height: 30px; border-radius: 8px; object-fit: cover; flex: none; background: var(--card-2); }
   .title { font-weight: 500; }
   .small { font-size: 12px; }
   .empty { margin-top: 30px; }

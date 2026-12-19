@@ -12,7 +12,7 @@
   "app": {
     "windows": [],
     "withGlobalTauri": false,
-    "security": { "csp": "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'" }
+    "security": { "csp": "default-src 'self'; img-src 'self' data: blob: http://thumb.localhost thumb:; style-src 'self' 'unsafe-inline'" }
   },
   "bundle": {
     "active": true,

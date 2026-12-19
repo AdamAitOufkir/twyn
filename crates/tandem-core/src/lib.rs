@@ -30,11 +30,11 @@ mod util;
 
 pub use error::{Error, Result};
 pub use framing::{FrameSink, FrameSource, FrameTransport, MemoryTransport, StreamTransport};
+pub use history::{History, HistoryItem, HistoryKind};
 pub use identity::{DeviceId, DeviceInfo, Identity, Platform};
 pub use keys::PairSecret;
-pub use history::{History, HistoryItem, HistoryKind};
 pub use mail::{MailPayload, open_mail, seal_mail};
-pub use node::{Delivery, LinkState, Node, NodeConfig, NodeEvents, PathKind, Role};
+pub use node::{Delivery, LinkState, Node, NodeConfig, NodeEvents, PathKind, Role, ThumbSource};
 pub use pairing::{
     PairedPeer, PairingHost, PairingOffer, WifiDirectCredentials, accept_pairing, pair_with_offer,
 };

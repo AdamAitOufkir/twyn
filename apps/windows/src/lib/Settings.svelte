@@ -4,7 +4,8 @@
   import { api, linkText, RELAY_DEPLOY_URL, RELAY_HELP_URL } from "./api.js";
 
   let { view, say, refresh, go, checkUpdates } = $props();
-  let s = $state(untrack(() => structuredClone(view.settings)));
+  // A plain copy to edit. view.settings is a reactive proxy, which structuredClone can't copy.
+  let s = $state(untrack(() => $state.snapshot(view.settings)));
   let saving = $state(false);
 
   async function save(patch) {
@@ -101,8 +102,12 @@
   <h2>Sync</h2>
   <div class="card group">
     <label class="line">
-      <div class="grow"><div>Sync clipboard automatically</div><div class="hint">Copy here, paste on your phone. Images too, while connected.</div></div>
+      <div class="grow"><div>Sync copied text</div><div class="hint">Copy here, paste on your phone. Text you copy on the phone arrives here.</div></div>
       <span class="switch"><input type="checkbox" checked={s.clipboard_auto} onchange={(e) => save({ clipboard_auto: e.currentTarget.checked })} /><span></span></span>
+    </label>
+    <label class="line">
+      <div class="grow"><div>Screenshots and copied images</div><div class="hint">Take a screenshot or copy an image here, paste it on your phone. Works while connected. Turn on “Send screenshots to the PC” on the phone for the other way.</div></div>
+      <span class="switch"><input type="checkbox" checked={s.screenshots} onchange={(e) => save({ screenshots: e.currentTarget.checked })} /><span></span></span>
     </label>
     <label class="line">
       <div class="grow"><div>Show phone notifications</div><div class="hint">As Windows notifications, with reply where the app supports it.</div></div>

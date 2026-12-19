@@ -34,3 +34,6 @@ Thumbs.db
 keystore.properties
 .env
 .env.*
+
+# Local editor and agent settings
+.claude/

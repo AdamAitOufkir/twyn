@@ -12,6 +12,7 @@ import android.os.PowerManager
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -31,6 +32,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -55,16 +57,20 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -74,18 +80,22 @@ import app.tandem.android.R
 import app.tandem.android.core.Core
 import app.tandem.android.core.DirectLink
 import app.tandem.android.core.ReceivedFilesImpl
+import app.tandem.android.core.Thumbs
 import app.tandem.android.core.Updates
 import app.tandem.android.core.connected
 import app.tandem.android.core.statusText
 import app.tandem.android.core.userMessage
 import app.tandem.android.service.LinkService
 import app.tandem.android.service.NotifListener
+import app.tandem.android.service.ScreenshotWatcher
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import java.text.DateFormat
 import java.util.Date
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import uniffi.tandem_ffi.EntryKind
 import uniffi.tandem_ffi.HistoryEntry
 import uniffi.tandem_ffi.Link
@@ -140,13 +150,17 @@ fun Row2(
     icon: ImageVector? = null,
     onClick: (() -> Unit)? = null,
     trailing: @Composable (() -> Unit)? = null,
+    leading: @Composable (() -> Unit)? = null,
 ) {
     Row(
         Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(horizontal = 20.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (icon != null) {
+        if (leading != null) {
+            leading()
+            Spacer(Modifier.width(14.dp))
+        } else if (icon != null) {
             Box(
                 Modifier.size(38.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer),
                 contentAlignment = Alignment.Center,
@@ -168,6 +182,18 @@ fun Row2(
 
 @Composable
 private fun Divider() = HorizontalDivider(Modifier.padding(start = 20.dp), color = MaterialTheme.colorScheme.outlineVariant)
+
+/** An image preview, loaded off the main thread. Shows `fallback` until it's ready or if there is none. */
+@Composable
+fun Thumb(key: Any, size: Dp, load: () -> ImageBitmap?, fallback: @Composable () -> Unit) {
+    val img by produceState<ImageBitmap?>(null, key) { value = withContext(Dispatchers.IO) { runCatching(load).getOrNull() } }
+    val bmp = img
+    if (bmp == null) {
+        fallback()
+    } else {
+        Image(bmp, null, contentScale = ContentScale.Crop, modifier = Modifier.size(size).clip(RoundedCornerShape(10.dp)))
+    }
+}
 
 fun size(n: ULong): String {
     val b = n.toDouble()
@@ -309,7 +335,7 @@ fun PermissionsScreen(onDone: () -> Unit) {
             ) { ctx.startActivity(requestBatteryIntent(ctx)) }
         }
         Text(
-            "No camera, location, contacts or storage permission is needed. Received photos go to Gallery through Android's media store.",
+            "No camera, location or contacts permission is needed. Received photos go to Gallery. Photo access is only asked for if you turn on sending screenshots.",
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.padding(horizontal = 28.dp, vertical = 16.dp),
@@ -484,7 +510,12 @@ private fun TransferRow(t: Transfer) {
     val pct = if (t.size > 0u) (t.done.toDouble() / t.size.toDouble()).toFloat() else 0f
     Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Ic(if (t.incoming) Ico.ArrowIn else Ico.ArrowOut, 20.dp, MaterialTheme.colorScheme.primary)
+            val loc = t.location
+            if (t.status == TransferStatus.DONE && loc != null && Thumbs.isImage(t.name)) {
+                Thumb(loc, 32.dp, { Thumbs.file(loc) }) { Ic(if (t.incoming) Ico.ArrowIn else Ico.ArrowOut, 20.dp, MaterialTheme.colorScheme.primary) }
+            } else {
+                Ic(if (t.incoming) Ico.ArrowIn else Ico.ArrowOut, 20.dp, MaterialTheme.colorScheme.primary)
+            }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(t.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -540,6 +571,13 @@ fun HistoryRow(e: HistoryEntry, onDelete: (() -> Unit)? = null) {
             }
         },
         trailing = onDelete?.let { { IconButton(onClick = it) { Ic(Ico.Trash, 18.dp, MaterialTheme.colorScheme.onSurfaceVariant) } } },
+        leading = if (e.hasThumb) ({
+            Thumb(e.id, 38.dp, { Thumbs.history(e.id) }) {
+                Box(Modifier.size(38.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer), contentAlignment = Alignment.Center) {
+                    Ic(Ico.File, 20.dp, MaterialTheme.colorScheme.primary)
+                }
+            }
+        }) else null,
     )
 }
 
@@ -548,8 +586,11 @@ fun HistoryScreen() {
     val tick by Core.historyTick.collectAsStateWithLifecycle()
     var query by remember { mutableStateOf("") }
     var kind by remember { mutableStateOf<EntryKind?>(null) }
+    var imagesOnly by remember { mutableStateOf(false) }
     var local by remember { mutableIntStateOf(0) }
-    val items = remember(tick, query, kind, local) { Core.history(query, kind) }
+    val items = remember(tick, query, kind, imagesOnly, local) {
+        Core.history(query, kind).let { all -> if (imagesOnly) all.filter { it.hasThumb } else all }
+    }
     var confirmClear by remember { mutableStateOf(false) }
 
     LazyColumn(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background), contentPadding = PaddingValues(bottom = 24.dp)) {
@@ -564,12 +605,14 @@ fun HistoryScreen() {
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             )
             Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(null to "All", EntryKind.FILE to "Files", EntryKind.CLIPBOARD to "Clipboard", EntryKind.NOTIFICATION to "Alerts")
-                    .forEach { (k, label) -> FilterChip(selected = kind == k, onClick = { kind = k }, label = { Text(label) }) }
+                FilterChip(selected = kind == null && !imagesOnly, onClick = { kind = null; imagesOnly = false }, label = { Text("All") })
+                FilterChip(selected = imagesOnly, onClick = { kind = null; imagesOnly = true }, label = { Text("Images") })
+                listOf(EntryKind.FILE to "Files", EntryKind.CLIPBOARD to "Clipboard", EntryKind.NOTIFICATION to "Alerts")
+                    .forEach { (k, label) -> FilterChip(selected = kind == k, onClick = { kind = k; imagesOnly = false }, label = { Text(label) }) }
             }
         }
         if (items.isEmpty()) {
-            item { Text(if (query.isEmpty() && kind == null) "Nothing here yet." else "Nothing matches.", Modifier.padding(28.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            item { Text(if (query.isEmpty() && kind == null && !imagesOnly) "Nothing here yet." else "Nothing matches.", Modifier.padding(28.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
         } else {
             item {
                 Section {
@@ -613,6 +656,16 @@ fun SettingsScreen() {
     val battery = remember(tick) { ignoringBattery(ctx) }
     var unpairing by remember { mutableStateOf<uniffi.tandem_ffi.PeerInfo?>(null) }
     var updateText by remember { mutableStateOf<String?>(null) }
+    val shotsAllowed = remember(tick) { ScreenshotWatcher.allowed(ctx) }
+    val photoAccess = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        tick++
+        if (ok) {
+            Core.prefs.setSendScreenshots(true)
+            LinkService.start(ctx)
+        } else {
+            Core.say("Choose “Allow all” so $appName can see new screenshots")
+        }
+    }
 
     val tree = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {
@@ -644,8 +697,30 @@ fun SettingsScreen() {
             }
         }
         item {
+            Section("Screenshots") {
+                Row2(
+                    "Send screenshots to the PC",
+                    "Take a screenshot here, then paste it on the PC with Ctrl+V. Needs access to your photos.",
+                    trailing = {
+                        Switch(prefs.sendScreenshots && shotsAllowed, { on ->
+                            when {
+                                !on -> Core.prefs.setSendScreenshots(false).also { LinkService.start(ctx) }
+                                shotsAllowed -> Core.prefs.setSendScreenshots(true).also { LinkService.start(ctx) }
+                                else -> photoAccess.launch(ScreenshotWatcher.permission)
+                            }
+                        })
+                    },
+                )
+                Divider()
+                Row2(
+                    "Screenshots from the PC",
+                    "Arrive on this phone's clipboard when “Screenshots and copied images” is on in $appName on the PC.",
+                )
+            }
+        }
+        item {
             Section("Clipboard") {
-                Row2("Put the PC's clipboard on this phone", "Copy on the PC, paste here.", trailing = {
+                Row2("Put the PC's clipboard on this phone", "Copy text or an image on the PC, paste here.", trailing = {
                     Switch(prefs.applyClipboard, { Core.prefs.setApplyClipboard(it) })
                 })
                 Divider()

@@ -6,7 +6,7 @@
 
 use std::sync::{Arc, LazyLock};
 
-use tandem_core::node::{LinkState, Node, NodeConfig, NodeEvents, PathKind, Role};
+use tandem_core::node::{LinkState, Node, NodeConfig, NodeEvents, PathKind, Role, ThumbSource};
 use tandem_core::protocol::{
     ClipboardContent, ClipboardItem, DeviceStatus, InputEvent, Message, MouseButton, Notification,
     NotificationActionDef, SpecialKey,
@@ -44,9 +44,16 @@ impl std::fmt::Display for TandemError {
 impl From<tandem_core::Error> for TandemError {
     fn from(e: tandem_core::Error) -> Self {
         let msg = match e {
-            tandem_core::Error::InvalidPairingCode(_) => "That isn't a pairing code. Scan the code shown on your PC.".into(),
-            tandem_core::Error::PairingExpired => "The code expired or was already used. Make a new one on the PC.".into(),
-            tandem_core::Error::PeerMismatch => "Security check failed: the device answering isn't the PC that showed the code.".into(),
+            tandem_core::Error::InvalidPairingCode(_) => {
+                "That isn't a pairing code. Scan the code shown on your PC.".into()
+            }
+            tandem_core::Error::PairingExpired => {
+                "The code expired or was already used. Make a new one on the PC.".into()
+            }
+            tandem_core::Error::PeerMismatch => {
+                "Security check failed: the device answering isn't the PC that showed the code."
+                    .into()
+            }
             tandem_core::Error::Relay(m) => m,
             other => other.to_string(),
         };
@@ -95,7 +102,12 @@ pub struct PeerInfo {
 }
 
 fn peer_info(p: &DeviceInfo, s: LinkState) -> PeerInfo {
-    PeerInfo { id: p.id.to_hex(), name: p.name.clone(), is_windows: p.platform == Platform::Windows, link: link(s) }
+    PeerInfo {
+        id: p.id.to_hex(),
+        name: p.name.clone(),
+        is_windows: p.platform == Platform::Windows,
+        link: link(s),
+    }
 }
 
 #[derive(Clone, Debug, uniffi::Record)]
@@ -119,14 +131,32 @@ pub struct PhoneNotification {
 
 #[derive(Clone, Debug, uniffi::Enum)]
 pub enum Incoming {
-    ClipboardText { text: String },
-    ClipboardImage { mime: String, data: Vec<u8> },
-    Notification { n: PhoneNotification },
-    NotificationRemoved { key: String },
+    ClipboardText {
+        text: String,
+    },
+    ClipboardImage {
+        mime: String,
+        data: Vec<u8>,
+    },
+    Notification {
+        n: PhoneNotification,
+    },
+    NotificationRemoved {
+        key: String,
+    },
     /// The PC user dismissed it: cancel it on the phone.
-    NotificationDismiss { key: String },
-    NotificationAction { key: String, action_id: String },
-    NotificationReply { key: String, action_id: String, text: String },
+    NotificationDismiss {
+        key: String,
+    },
+    NotificationAction {
+        key: String,
+        action_id: String,
+    },
+    NotificationReply {
+        key: String,
+        action_id: String,
+        text: String,
+    },
 }
 
 #[derive(Clone, Copy, Debug, uniffi::Enum)]
@@ -251,6 +281,17 @@ pub struct HistoryEntry {
     pub title: String,
     pub detail: String,
     pub payload: String,
+    /// A preview is stored: fetch it with `TandemNode::history_thumb`.
+    pub has_thumb: bool,
+}
+
+/// What the app should make a preview from (see `Listener::thumbnail`).
+#[derive(Clone, Debug, uniffi::Enum)]
+pub enum ThumbInput {
+    /// Encoded image bytes (a clipboard image).
+    Image { data: Vec<u8> },
+    /// A received or sent file's content URI or path.
+    Location { location: String },
 }
 
 fn entry(h: &HistoryItem) -> HistoryEntry {
@@ -267,6 +308,7 @@ fn entry(h: &HistoryItem) -> HistoryEntry {
         title: h.title.clone(),
         detail: h.detail.clone(),
         payload: h.payload.clone(),
+        has_thumb: h.has_thumb,
     }
 }
 
@@ -286,12 +328,21 @@ pub trait Listener: Send + Sync {
     fn on_history(&self, e: HistoryEntry);
     fn on_paired(&self, peer: PeerInfo);
     fn on_unpaired(&self, peer: PeerInfo);
+    /// Make a small JPEG preview (about 160 px on the long side), or None.
+    /// Called on a background thread.
+    fn thumbnail(&self, src: ThumbInput) -> Option<Vec<u8>>;
 }
 
 /// Where received files go (app cache → SAF folder or MediaStore on finish).
 #[uniffi::export(with_foreign)]
 pub trait ReceivedFiles: Send + Sync {
-    fn begin(&self, id: String, name: String, size: u64, mime: Option<String>) -> Result<u64, TandemError>;
+    fn begin(
+        &self,
+        id: String,
+        name: String,
+        size: u64,
+        mime: Option<String>,
+    ) -> Result<u64, TandemError>;
     fn write_at(&self, id: String, offset: u64, data: Vec<u8>) -> Result<(), TandemError>;
     fn read_partial(&self, id: String, offset: u64, len: u32) -> Result<Vec<u8>, TandemError>;
     fn finish(&self, id: String, ok: bool) -> Result<Option<String>, TandemError>;
@@ -304,6 +355,8 @@ pub trait OutgoingFile: Send + Sync {
     fn size(&self) -> u64;
     fn mime(&self) -> Option<String>;
     fn read_at(&self, offset: u64, len: u32) -> Result<Vec<u8>, TandemError>;
+    /// The content URI, so history can open and preview sent files.
+    fn location(&self) -> Option<String>;
 }
 
 fn io(e: TandemError) -> std::io::Error {
@@ -312,14 +365,26 @@ fn io(e: TandemError) -> std::io::Error {
 
 struct StoreAdapter(Arc<dyn ReceivedFiles>);
 impl FileStore for StoreAdapter {
-    fn begin(&self, id: &[u8; 16], name: &str, size: u64, mime: Option<&str>) -> std::io::Result<u64> {
-        self.0.begin(hex::encode(id), name.into(), size, mime.map(Into::into)).map_err(io)
+    fn begin(
+        &self,
+        id: &[u8; 16],
+        name: &str,
+        size: u64,
+        mime: Option<&str>,
+    ) -> std::io::Result<u64> {
+        self.0
+            .begin(hex::encode(id), name.into(), size, mime.map(Into::into))
+            .map_err(io)
     }
     fn write_at(&self, id: &[u8; 16], offset: u64, data: &[u8]) -> std::io::Result<()> {
-        self.0.write_at(hex::encode(id), offset, data.to_vec()).map_err(io)
+        self.0
+            .write_at(hex::encode(id), offset, data.to_vec())
+            .map_err(io)
     }
     fn read_partial(&self, id: &[u8; 16], offset: u64, len: u32) -> std::io::Result<Vec<u8>> {
-        self.0.read_partial(hex::encode(id), offset, len).map_err(io)
+        self.0
+            .read_partial(hex::encode(id), offset, len)
+            .map_err(io)
     }
     fn finish(&self, id: &[u8; 16], ok: bool) -> std::io::Result<Option<String>> {
         self.0.finish(hex::encode(id), ok).map_err(io)
@@ -340,6 +405,9 @@ impl FileSource for SourceAdapter {
     fn read_at(&self, offset: u64, len: u32) -> std::io::Result<Vec<u8>> {
         self.0.read_at(offset, len).map_err(io)
     }
+    fn location(&self) -> Option<String> {
+        self.0.location()
+    }
 }
 
 struct Events {
@@ -349,7 +417,11 @@ struct Events {
 
 impl Events {
     fn info(&self, p: &DeviceInfo) -> PeerInfo {
-        let s = self.node.get().map(|n| n.state(p.id)).unwrap_or(LinkState::Offline);
+        let s = self
+            .node
+            .get()
+            .map(|n| n.state(p.id))
+            .unwrap_or(LinkState::Offline);
         peer_info(p, s)
     }
 }
@@ -362,7 +434,10 @@ impl NodeEvents for Events {
         let m = match msg {
             Message::Clipboard(c) => match &c.content {
                 ClipboardContent::Text(text) => Incoming::ClipboardText { text: text.clone() },
-                ClipboardContent::Image { mime, data } => Incoming::ClipboardImage { mime: mime.clone(), data: data.clone() },
+                ClipboardContent::Image { mime, data } => Incoming::ClipboardImage {
+                    mime: mime.clone(),
+                    data: data.clone(),
+                },
             },
             Message::Notification(n) => Incoming::Notification {
                 n: PhoneNotification {
@@ -376,18 +451,33 @@ impl NodeEvents for Events {
                     actions: n
                         .actions
                         .iter()
-                        .map(|a| NotificationAction { id: a.id.clone(), label: a.label.clone(), is_reply: a.is_reply })
+                        .map(|a| NotificationAction {
+                            id: a.id.clone(),
+                            label: a.label.clone(),
+                            is_reply: a.is_reply,
+                        })
                         .collect(),
                 },
             },
-            Message::NotificationRemoved { key } => Incoming::NotificationRemoved { key: key.clone() },
-            Message::NotificationDismiss { key } => Incoming::NotificationDismiss { key: key.clone() },
-            Message::NotificationAction { key, action_id } => {
-                Incoming::NotificationAction { key: key.clone(), action_id: action_id.clone() }
+            Message::NotificationRemoved { key } => {
+                Incoming::NotificationRemoved { key: key.clone() }
             }
-            Message::NotificationReply { key, action_id, text } => {
-                Incoming::NotificationReply { key: key.clone(), action_id: action_id.clone(), text: text.clone() }
+            Message::NotificationDismiss { key } => {
+                Incoming::NotificationDismiss { key: key.clone() }
             }
+            Message::NotificationAction { key, action_id } => Incoming::NotificationAction {
+                key: key.clone(),
+                action_id: action_id.clone(),
+            },
+            Message::NotificationReply {
+                key,
+                action_id,
+                text,
+            } => Incoming::NotificationReply {
+                key: key.clone(),
+                action_id: action_id.clone(),
+                text: text.clone(),
+            },
             _ => return,
         };
         self.l.on_incoming(self.info(peer), m);
@@ -412,6 +502,12 @@ impl NodeEvents for Events {
     }
     fn history_added(&self, item: &HistoryItem) {
         self.l.on_history(entry(item));
+    }
+    fn thumbnail(&self, src: ThumbSource<'_>) -> Option<Vec<u8>> {
+        self.l.thumbnail(match src {
+            ThumbSource::Image(d) => ThumbInput::Image { data: d.to_vec() },
+            ThumbSource::Location(l) => ThumbInput::Location { location: l.into() },
+        })
     }
     fn paired(&self, peer: &DeviceInfo) {
         self.l.on_paired(self.info(peer));
@@ -438,8 +534,17 @@ pub async fn start_node(
     listener: Arc<dyn Listener>,
 ) -> Result<Arc<TandemNode>, TandemError> {
     RT.spawn(async move {
-        let events = Arc::new(Events { l: listener, node: std::sync::OnceLock::new() });
-        let mut cfg = NodeConfig::new(data_dir, &device_name, Platform::Android, Role::Satellite, Arc::new(StoreAdapter(files)));
+        let events = Arc::new(Events {
+            l: listener,
+            node: std::sync::OnceLock::new(),
+        });
+        let mut cfg = NodeConfig::new(
+            data_dir,
+            &device_name,
+            Platform::Android,
+            Role::Satellite,
+            Arc::new(StoreAdapter(files)),
+        );
         cfg.history_days = history_days;
         let node = Node::start(cfg, events.clone()).await?;
         let _ = events.node.set(node.clone());
@@ -464,7 +569,10 @@ impl TandemNode {
     async fn send(&self, msg: Message) -> Result<Delivered, TandemError> {
         let peer = self.target()?;
         let node = self.node.clone();
-        let d = RT.spawn(async move { node.send(peer, msg).await }).await.map_err(|e| err(e.to_string()))??;
+        let d = RT
+            .spawn(async move { node.send(peer, msg).await })
+            .await
+            .map_err(|e| err(e.to_string()))??;
         Ok(match d {
             tandem_core::Delivery::Live => Delivered::Now,
             tandem_core::Delivery::Mailed => Delivered::Later,
@@ -487,12 +595,19 @@ impl TandemNode {
     }
 
     pub fn peers(&self) -> Vec<PeerInfo> {
-        self.node.peers().iter().map(|(p, s)| peer_info(p, *s)).collect()
+        self.node
+            .peers()
+            .iter()
+            .map(|(p, s)| peer_info(p, *s))
+            .collect()
     }
 
     pub async fn pair(&self, qr: String) -> Result<PeerInfo, TandemError> {
         let node = self.node.clone();
-        let info = RT.spawn(async move { node.pair(&qr).await }).await.map_err(|e| err(e.to_string()))??;
+        let info = RT
+            .spawn(async move { node.pair(&qr).await })
+            .await
+            .map_err(|e| err(e.to_string()))??;
         Ok(peer_info(&info, self.node.state(info.id)))
     }
 
@@ -527,7 +642,10 @@ impl TandemNode {
 
     pub fn direct_wifi(&self) -> Option<DirectWifi> {
         let peer = self.target().ok()?;
-        self.node.wifi_direct_for(peer).map(|w| DirectWifi { ssid: w.ssid, passphrase: w.passphrase })
+        self.node.wifi_direct_for(peer).map(|w| DirectWifi {
+            ssid: w.ssid,
+            passphrase: w.passphrase,
+        })
     }
 
     pub fn set_push_token(&self, token: String) {
@@ -538,8 +656,13 @@ impl TandemNode {
         self.send(clip(ClipboardContent::Text(text))).await
     }
 
-    pub async fn send_clipboard_image(&self, mime: String, data: Vec<u8>) -> Result<Delivered, TandemError> {
-        self.send(clip(ClipboardContent::Image { mime, data })).await
+    pub async fn send_clipboard_image(
+        &self,
+        mime: String,
+        data: Vec<u8>,
+    ) -> Result<Delivered, TandemError> {
+        self.send(clip(ClipboardContent::Image { mime, data }))
+            .await
     }
 
     pub async fn send_notification(&self, n: PhoneNotification) -> Result<Delivered, TandemError> {
@@ -554,7 +677,11 @@ impl TandemNode {
             actions: n
                 .actions
                 .into_iter()
-                .map(|a| NotificationActionDef { id: a.id, label: a.label, is_reply: a.is_reply })
+                .map(|a| NotificationActionDef {
+                    id: a.id,
+                    label: a.label,
+                    is_reply: a.is_reply,
+                })
                 .collect(),
         }))
         .await
@@ -569,9 +696,18 @@ impl TandemNode {
         let ev = match input {
             Input::Move { dx, dy } => InputEvent::Move { dx, dy },
             Input::Scroll { dx, dy } => InputEvent::Scroll { dx, dy },
-            Input::Press { button: b, pressed } => InputEvent::Button { button: button(b), pressed },
-            Input::Click { button: b, count } => InputEvent::Click { button: button(b), count },
-            Input::Key { key, modifiers } => InputEvent::Key { key: special(key), modifiers },
+            Input::Press { button: b, pressed } => InputEvent::Button {
+                button: button(b),
+                pressed,
+            },
+            Input::Click { button: b, count } => InputEvent::Click {
+                button: button(b),
+                count,
+            },
+            Input::Key { key, modifiers } => InputEvent::Key {
+                key: special(key),
+                modifiers,
+            },
             Input::Text { text } => InputEvent::Text(text),
         };
         self.fire(Message::Input(ev));
@@ -579,7 +715,10 @@ impl TandemNode {
 
     /// Battery for the PC's status card; only when already connected.
     pub fn send_status(&self, battery_percent: Option<u8>, charging: bool) {
-        self.fire(Message::Status(DeviceStatus { battery_percent, charging }));
+        self.fire(Message::Status(DeviceStatus {
+            battery_percent,
+            charging,
+        }));
     }
 
     pub fn send_file(&self, file: Arc<dyn OutgoingFile>) -> Result<String, TandemError> {
@@ -601,7 +740,18 @@ impl TandemNode {
             EntryKind::Clipboard => HistoryKind::Clipboard,
             EntryKind::Notification => HistoryKind::Notification,
         });
-        self.node.history().list(&query, kind, limit).unwrap_or_default().iter().map(entry).collect()
+        self.node
+            .history()
+            .list(&query, kind, limit)
+            .unwrap_or_default()
+            .iter()
+            .map(entry)
+            .collect()
+    }
+
+    /// The stored preview (a small JPEG) of a history item.
+    pub fn history_thumb(&self, id: i64) -> Option<Vec<u8>> {
+        self.node.history().thumb(id).ok().flatten()
     }
 
     pub fn history_delete(&self, id: i64) {
@@ -614,14 +764,19 @@ impl TandemNode {
 
     pub fn history_prune(&self, days: u32) {
         if days > 0 {
-            let _ = self.node.history().prune(now_ms(), days as u64 * 86_400_000);
+            let _ = self
+                .node
+                .history()
+                .prune(now_ms(), days as u64 * 86_400_000);
         }
     }
 
     pub async fn unpair(&self, id: String) -> Result<(), TandemError> {
         let id = DeviceId::from_hex(&id)?;
         let node = self.node.clone();
-        RT.spawn(async move { node.unpair(id).await }).await.map_err(|e| err(e.to_string()))
+        RT.spawn(async move { node.unpair(id).await })
+            .await
+            .map_err(|e| err(e.to_string()))
     }
 
     pub fn shutdown(&self) {
@@ -632,5 +787,9 @@ impl TandemNode {
 fn clip(content: ClipboardContent) -> Message {
     let mut id = [0u8; 16];
     id[..8].copy_from_slice(&now_ms().to_le_bytes());
-    Message::Clipboard(ClipboardItem { id, copied_at_ms: now_ms(), content })
+    Message::Clipboard(ClipboardItem {
+        id,
+        copied_at_ms: now_ms(),
+        content,
+    })
 }

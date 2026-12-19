@@ -42,6 +42,7 @@ import uniffi.tandem_ffi.PeerInfo
 import uniffi.tandem_ffi.PhoneNotification
 import uniffi.tandem_ffi.TandemException
 import uniffi.tandem_ffi.TandemNode
+import uniffi.tandem_ffi.ThumbInput
 import uniffi.tandem_ffi.Transfer
 import uniffi.tandem_ffi.TransferStatus
 import uniffi.tandem_ffi.startNode
@@ -219,6 +220,8 @@ object Core {
         override fun onHistory(e: HistoryEntry) {
             _historyTick.value++
         }
+
+        override fun thumbnail(src: ThumbInput): ByteArray? = Thumbs.make(src)
 
         override fun onTransfer(t: Transfer) {
             // LinkedHashMap keeps insertion order: drop the oldest finished entry past 40.

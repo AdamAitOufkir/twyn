@@ -33,6 +33,7 @@ import uniffi.tandem_ffi.TransferStatus
  */
 class LinkService : Service() {
     private var lastBattery: Pair<Int, Boolean>? = null
+    private val screenshots by lazy { ScreenshotWatcher(this) }
 
     private val screenOn = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) = Core.connectSoon()
@@ -62,11 +63,13 @@ class LinkService : Service() {
         startForeground(ID_LINK, linkNotification(this), type)
         ContextCompat.registerReceiver(this, screenOn, IntentFilter(Intent.ACTION_USER_PRESENT), ContextCompat.RECEIVER_NOT_EXPORTED)
         ContextCompat.registerReceiver(this, battery, IntentFilter(Intent.ACTION_BATTERY_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED)
+        screenshots.sync()
     }
 
     override fun onDestroy() {
         runCatching { unregisterReceiver(screenOn) }
         runCatching { unregisterReceiver(battery) }
+        screenshots.stop()
         super.onDestroy()
     }
 
@@ -81,7 +84,10 @@ class LinkService : Service() {
                 val n = Core.sendFiles(files)
                 if (n > 0) Core.say("Sending $n file${if (n == 1) "" else "s"}")
             }
-            else -> refreshNotification(this)
+            else -> {
+                refreshNotification(this)
+                screenshots.sync() // the setting or the photo permission may have changed
+            }
         }
         lastBattery = null // resend on (re)connect
         return START_STICKY

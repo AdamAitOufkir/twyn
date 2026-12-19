@@ -137,6 +137,7 @@ class UriFile(private val ctx: Context, private val uri: Uri) : OutgoingFile {
     override fun name() = name
     override fun size() = size.toULong()
     override fun mime() = mime
+    override fun location() = uri.toString()
 
     @Synchronized
     override fun readAt(offset: ULong, len: UInt): ByteArray {

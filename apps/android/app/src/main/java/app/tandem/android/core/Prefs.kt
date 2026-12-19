@@ -13,6 +13,7 @@ class Prefs(ctx: Context) {
     data class Values(
         val mirrorNotifications: Boolean,
         val applyClipboard: Boolean,
+        val sendScreenshots: Boolean,
         val historyDays: Int,
         val saveTreeUri: String?,
         val mutedApps: Set<String>,
@@ -22,6 +23,7 @@ class Prefs(ctx: Context) {
     private fun read() = Values(
         mirrorNotifications = sp.getBoolean("mirror", true),
         applyClipboard = sp.getBoolean("apply_clip", true),
+        sendScreenshots = sp.getBoolean("send_shots", false),
         historyDays = sp.getInt("history_days", 30),
         saveTreeUri = sp.getString("save_tree", null),
         mutedApps = sp.getStringSet("muted", emptySet()) ?: emptySet(),
@@ -39,6 +41,7 @@ class Prefs(ctx: Context) {
 
     fun setMirror(on: Boolean) = update { putBoolean("mirror", on) }
     fun setApplyClipboard(on: Boolean) = update { putBoolean("apply_clip", on) }
+    fun setSendScreenshots(on: Boolean) = update { putBoolean("send_shots", on) }
     fun setHistoryDays(d: Int) = update { putInt("history_days", d) }
     fun setSaveTree(uri: String?) = update { if (uri == null) remove("save_tree") else putString("save_tree", uri) }
     fun setOnboarded(on: Boolean) = update { putBoolean("onboarded", on) }
