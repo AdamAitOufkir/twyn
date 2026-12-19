@@ -10,7 +10,7 @@ Twyn connects your Android phone and your Windows PC.
 - Use your phone as a touchpad and keyboard for the PC.
 - Search everything you sent in the history.
 
-It works on your home Wi-Fi with no setup. It can also work over mobile data or any other network, through a small relay you run for free on your own Cloudflare account. Everything is end-to-end encrypted. Twyn does not use Bluetooth, and it keeps the phone's battery use close to zero when idle.
+Pair over Wi-Fi. To connect when your devices are on different networks, deploy the optional relay to your own Cloudflare account. Twyn encrypts traffic between paired devices and does not use Bluetooth.
 
 Requirements: Windows 10 or 11, and Android 13 or newer.
 
@@ -21,7 +21,7 @@ Get both files from the [latest release](https://github.com/AdamAitOufkir/twyn/r
 ### On the PC
 
 1. Download `Twyn_x.y.z_x64-setup.exe` and run it. It installs for your user only. You don't need admin rights.
-2. Windows may show "Windows protected your PC", because the installer is not code-signed. Click **More info**, then **Run anyway**.
+2. The Windows installer is unsigned. Check that you downloaded it from the official Twyn release.
 3. Twyn opens. It also stays in the system tray, next to the clock, when you close the window.
 4. The first time, Windows Firewall asks about Twyn. Allow **Private networks**. This lets your phone find the PC at home.
 
@@ -29,7 +29,7 @@ Get both files from the [latest release](https://github.com/AdamAitOufkir/twyn/r
 
 1. Open the release page on your phone and download `Twyn-x.y.z.apk`.
 2. Open the downloaded file. Android asks you to allow installs from your browser or file manager. Allow it.
-3. Google Play Protect may say the app is from an unknown developer. Tap **More details**, then **Install anyway**.
+3. Android may show a warning for apps installed outside Google Play. Check that the APK came from the official Twyn release.
 
 ### Updates
 
@@ -62,15 +62,9 @@ Now the two devices connect from anywhere. When they are on the same Wi-Fi, they
 
 The relay only sees encrypted data. It cannot read your notifications, clipboard or files. When your phone is offline, the relay keeps encrypted notifications and clipboard items for it: up to 500, for up to 7 days. Files are never stored. They only pass through while both devices are online.
 
-### Cloudflare free plan limits
+### Cloudflare quotas
 
-The relay runs on Cloudflare Workers with Durable Objects. On the free plan, at the time of writing:
-
-- About 100,000 requests a day. Messages on an open connection count as one request for every 20 messages.
-- 5 GB of storage. Twyn's mailbox uses a tiny part of it.
-- No credit card needed.
-
-Normal use is far below these limits. Sending a 1 GB file through the relay uses about 1,000 requests. If you ever reach the daily limit, the relay stops until the next day, and Twyn keeps working on your home Wi-Fi. See [Cloudflare's pricing page](https://developers.cloudflare.com/durable-objects/platform/pricing/) for current numbers.
+The relay uses Cloudflare Workers and Durable Objects. Check [Cloudflare's pricing and limits](https://developers.cloudflare.com/durable-objects/platform/pricing/) before deploying. If you run out of relay capacity, you can still connect on the local network.
 
 ### No network at all
 
