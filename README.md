@@ -85,6 +85,7 @@ The phone app asks for each permission with a short explanation. All of them are
 | Notifications | To show file progress and a quiet "Connected" status | During setup |
 | Notification access | To send your phone's notifications to the PC | During setup. Android opens a settings page. |
 | Unrestricted battery | So Samsung and other phones don't stop Twyn in the background | During setup |
+| Local network (Android 17 and later, shown as "Nearby devices") | To reach your PC on your Wi-Fi. Without it Android blocks the connection. | Before you scan the pairing code, or when the app starts if you updated |
 | Nearby Wi-Fi devices | To join the PC's own Wi-Fi when there is no network | Only when you tap **Connect directly** |
 | Photos (all photos) | To notice new screenshots and send them to the PC | Only when you turn on **Send screenshots to the PC**. Choose "Allow all": with limited access Android hides new screenshots. |
 

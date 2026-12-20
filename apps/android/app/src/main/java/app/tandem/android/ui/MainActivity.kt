@@ -4,6 +4,8 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
@@ -22,6 +24,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.tandem.android.core.Core
 import app.tandem.android.core.Updates
@@ -76,6 +81,27 @@ fun AppRoot(requested: String?, consumed: () -> Unit) {
         if (requested != null) consumed()
     }
     LaunchedEffect(Unit) { Core.messages.collect { snack.showSnackbar(it) } }
+
+    // Already paired (for example after updating from 0.2.0) but without local network
+    // access: Android would block every connection to the PC, so ask once at start.
+    // Asked each time the app comes to the screen, so a prompt that was dismissed (for
+    // example by the screen turning off) is shown again. After a "Don't allow" it stops
+    // asking; Home then explains what is missing.
+    val ctx = LocalContext.current
+    var asking by remember { mutableStateOf(false) }
+    var declined by remember { mutableStateOf(false) }
+    val localNet = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        asking = false
+        if (ok) Core.connectSoon() else declined = true
+    }
+    fun askLocalNetwork() {
+        if (peers.isNotEmpty() && needsLocalNetwork(ctx) && !asking && !declined) {
+            asking = true
+            localNet.launch(LOCAL_NETWORK)
+        }
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { askLocalNetwork() }
+    LaunchedEffect(peers.isNotEmpty()) { askLocalNetwork() }
 
     when {
         startError != null -> Centered("Couldn't start: $startError")
