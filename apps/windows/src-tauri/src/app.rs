@@ -17,6 +17,7 @@ use tokio::sync::mpsc;
 
 use crate::APP_NAME;
 use crate::thumbs;
+use crate::wallpaper::{self, Wallpapers};
 use crate::win::net::{Hotspot, HotspotState};
 use crate::win::toast::{ToastAction, Toasts};
 use crate::win::{clipboard, input, system};
@@ -36,6 +37,14 @@ pub struct Settings {
     pub relay_url: String,
     pub start_at_login: bool,
     pub wifi_direct: bool,
+    /// Window background: dark | wallpaper (the phone's) | dusk | coast | mica (Plain).
+    pub theme: String,
+    /// Which phone wallpaper: lock | home.
+    pub wallpaper_source: String,
+    /// Take the accent color from the wallpaper.
+    pub wallpaper_auto_color: bool,
+    /// muted | vivid
+    pub wallpaper_style: String,
 }
 
 impl Default for Settings {
@@ -54,6 +63,10 @@ impl Default for Settings {
             relay_url: option_env!("TANDEM_DEFAULT_RELAY").unwrap_or("").into(),
             start_at_login: true,
             wifi_direct: true,
+            theme: "dark".into(),
+            wallpaper_source: "lock".into(),
+            wallpaper_auto_color: false,
+            wallpaper_style: "muted".into(),
         }
     }
 }
@@ -111,6 +124,8 @@ pub struct AppView {
     pub lan_port: u16,
     pub notifications: Vec<NotificationView>,
     pub phone_status: Option<DeviceStatus>,
+    /// The phone's wallpapers we have (served at thumb://…/w/home and /w/lock).
+    pub wallpapers: Wallpapers,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -194,6 +209,7 @@ pub struct App {
     notif_peer: Mutex<HashMap<String, DeviceId>>,
     notifs: Mutex<Vec<NotificationView>>,
     phone_status: Mutex<Option<DeviceStatus>>,
+    wallpapers: Mutex<Wallpapers>,
     pub file_thumbs: thumbs::FileCache,
     /// Hash of the clipboard content we last wrote (to not echo it back) or sent.
     clip_last: Mutex<[u8; 32]>,
@@ -226,6 +242,7 @@ impl App {
             ttx,
         );
         let files = Arc::new(FsFileStore::new(settings.download_dir.clone()));
+        let wallpapers = wallpaper::load(&data_dir);
         let app = Arc::new(App {
             handle,
             data_dir,
@@ -237,6 +254,7 @@ impl App {
             notif_peer: Mutex::new(HashMap::new()),
             notifs: Mutex::new(Vec::new()),
             phone_status: Mutex::new(None),
+            wallpapers: Mutex::new(wallpapers),
             file_thumbs: Default::default(),
             clip_last: Mutex::new([0; 32]),
             hotspot: Mutex::new(None),
@@ -341,6 +359,7 @@ impl App {
             lan_port: node.as_ref().map(|n| n.lan_port()).unwrap_or(0),
             notifications: self.notifs.lock().unwrap().clone(),
             phone_status: self.phone_status.lock().unwrap().clone(),
+            wallpapers: self.wallpapers.lock().unwrap().clone(),
         }
     }
 
@@ -635,11 +654,12 @@ impl NodeEvents for Bridge {
                 let _ = app.handle.emit("changed", ());
             }
             Message::Clipboard(c) => {
-                *app.clip_last.lock().unwrap() = clipboard::content_hash(&c.content);
                 let content = c.content.clone();
                 let app = app.clone();
                 let from = peer.name.clone();
                 std::thread::spawn(move || {
+                    // Before writing, so the change we cause is recognized as ours.
+                    *app.clip_last.lock().unwrap() = clipboard::content_hash(&content);
                     let image = matches!(content, ClipboardContent::Image { .. });
                     if clipboard::write(&content) && image {
                         app.toasts.info(
@@ -651,6 +671,15 @@ impl NodeEvents for Bridge {
                 });
             }
             Message::Input(ev) => input::inject(ev),
+            Message::Wallpaper(w) => {
+                let app = app.clone();
+                let w = w.clone();
+                std::thread::spawn(move || {
+                    let all = wallpaper::store(&app.data_dir, w.kind, &w.data, now_ms());
+                    *app.wallpapers.lock().unwrap() = all;
+                    let _ = app.handle.emit("changed", ());
+                });
+            }
             _ => {}
         }
     }

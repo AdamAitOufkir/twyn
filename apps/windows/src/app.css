@@ -1,93 +1,127 @@
+/* Twyn: one dark window, glass cards over a blurred picture or Mica.
+   Theme-dependent values (--accent, --card, --muted…) are set by lib/theme.js. */
 :root {
-  --bg: #f3f4f6;
-  --card: #ffffff;
-  --card-2: #f7f8fa;
-  --line: #e3e6eb;
-  --text: #111318;
-  --muted: #5b6270;
-  --faint: #8a909c;
-  --accent: #2f5bea;
-  --accent-hover: #1e3fb0;
-  --accent-soft: #e8eeff;
-  --ok: #157f3c;
-  --ok-soft: #e3f4e9;
-  --warn: #9a5b00;
-  --warn-soft: #fff3dc;
-  --bad: #b3261e;
+  --text: #f3f3f5;
+  --muted: #c4c4ca;
+  --faint: #b4b4ba;
+  --accent: #78aef5;
+  --accent-fg: #0e1622;
+  --accent-soft: #78aef524;
+  --card: rgba(255, 255, 255, 0.05);
+  --card-blur: none;
+  --card-border: rgba(255, 255, 255, 0.08);
+  --card-hi: rgba(255, 255, 255, 0.06);
+  --ctl: rgba(255, 255, 255, 0.06);
+  --ctl-border: rgba(255, 255, 255, 0.12);
+  --field: rgba(0, 0, 0, 0.25);
+  --line: rgba(255, 255, 255, 0.06);
+  --hover: rgba(255, 255, 255, 0.08);
+  --ok: #a6ddb8;
+  --warn: #f2c661;
+  --bad: #ff9a8f;
   --radius: 12px;
-  font-family: "Segoe UI Variable Text", "Segoe UI", Inter, system-ui, sans-serif;
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+  font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   font-size: 14px;
   color: var(--text);
-  background: var(--bg);
-  color-scheme: light dark;
+  color-scheme: dark;
   -webkit-font-smoothing: antialiased;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #0e1014;
-    --card: #171a21;
-    --card-2: #1d2129;
-    --line: #2a2f39;
-    --text: #e8eaee;
-    --muted: #a3aab6;
-    --faint: #7b8290;
-    --accent: #7a9bff;
-    --accent-hover: #a3baff;
-    --accent-soft: #1f2a4a;
-    --ok: #5fd08a;
-    --ok-soft: #173323;
-    --warn: #f0b552;
-    --warn-soft: #3a2c12;
-    --bad: #ff8a80;
-  }
-}
 * { box-sizing: border-box; }
-html, body, #app { margin: 0; height: 100%; }
+html, body, #app { margin: 0; height: 100%; background: transparent; }
 body { overflow: hidden; user-select: none; }
 input, textarea, .selectable { user-select: text; }
+
 button {
   font: inherit;
+  font-size: 13px;
   color: inherit;
-  border: 1px solid var(--line);
-  background: var(--card);
+  height: 32px;
+  border: 1px solid var(--ctl-border);
+  background: var(--ctl);
   border-radius: 8px;
-  padding: 7px 12px;
+  padding: 0 12px;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 8px;
-  transition: background 0.12s, border-color 0.12s;
+  flex: none;
+  transition: background 120ms var(--ease), border-color 120ms var(--ease);
 }
-button:hover { background: var(--card-2); }
-button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-button.primary:hover { background: var(--accent-hover); }
-button.ghost { border-color: transparent; background: transparent; }
-button.ghost:hover { background: var(--card-2); }
-button.icon { padding: 6px; }
-button:disabled { opacity: 0.5; cursor: default; }
+button:hover { background: rgba(255, 255, 255, 0.14); }
+button:active { background: rgba(255, 255, 255, 0.04); }
+button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+button.primary { background: var(--accent); border-color: transparent; color: var(--accent-fg); font-weight: 600; }
+button.primary { --icon-body: currentColor; --icon-body-alpha: 0.34; }
+button.primary:hover { background: color-mix(in srgb, var(--accent) 88%, white); }
+button.primary:active { background: color-mix(in srgb, var(--accent) 85%, black); }
+button.ghost { border-color: transparent; background: transparent; color: #e6e6ea; }
+button.ghost:hover { background: var(--hover); }
+button.icon { width: 32px; padding: 0; }
+button.small { height: 28px; padding: 0 10px; font-size: 12px; }
+button:disabled { opacity: 0.45; cursor: default; pointer-events: none; }
+
 input[type="text"], input[type="search"], input:not([type]), select {
   font: inherit;
-  color: inherit;
-  background: var(--card);
-  border: 1px solid var(--line);
+  font-size: 13px;
+  color: var(--text);
+  height: 32px;
+  background: var(--field);
+  border: 1px solid var(--ctl-border);
   border-radius: 8px;
-  padding: 8px 10px;
+  padding: 0 10px;
   width: 100%;
 }
-.card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); }
+input:focus, select:focus { border-bottom: 2px solid var(--accent); outline: none; }
+input::placeholder { color: var(--faint); opacity: 0.85; }
+select option { background: #242428; color: var(--text); }
+
+.card {
+  background: var(--card);
+  -webkit-backdrop-filter: var(--card-blur);
+  backdrop-filter: var(--card-blur);
+  border: 1px solid var(--card-border);
+  box-shadow: inset 0 1px 0 var(--card-hi);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
 .muted { color: var(--muted); }
 .faint { color: var(--faint); }
 .row { display: flex; align-items: center; gap: 10px; }
 .grow { flex: 1; min-width: 0; }
 .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-h1 { font-size: 22px; font-weight: 600; margin: 0; letter-spacing: -0.01em; }
-h2 { font-size: 13px; font-weight: 600; margin: 0; color: var(--muted); text-transform: none; }
-.switch { position: relative; width: 36px; height: 20px; flex: none; }
-.switch input { opacity: 0; width: 0; height: 0; }
-.switch span { position: absolute; inset: 0; background: var(--line); border-radius: 20px; transition: 0.15s; cursor: pointer; }
-.switch span::after { content: ""; position: absolute; width: 14px; height: 14px; left: 3px; top: 3px; background: #fff; border-radius: 50%; transition: 0.15s; }
-.switch input:checked + span { background: var(--accent); }
-.switch input:checked + span::after { transform: translateX(16px); }
-::-webkit-scrollbar { width: 10px; }
-::-webkit-scrollbar-thumb { background: var(--line); border-radius: 10px; border: 3px solid var(--bg); }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+h1 {
+  margin: 0;
+  height: 36px;
+  line-height: 36px;
+  font-family: "Segoe UI Variable Display", "Segoe UI", sans-serif;
+  font-size: 28px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+h2 { font-size: 13px; font-weight: 600; margin: 0; color: var(--muted); }
+
+/* Toggle switch: <span class="switch"><input type="checkbox"><span></span></span> */
+.switch { position: relative; width: 40px; height: 20px; flex: none; display: inline-block; }
+.switch input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; z-index: 1; }
+.switch span { position: absolute; inset: 0; border: 1px solid #c4c4ca; border-radius: 999px; transition: background 120ms var(--ease), border-color 120ms var(--ease); }
+.switch span::after { content: ""; position: absolute; width: 10px; height: 10px; left: 4px; top: 4px; background: #d0d0d5; border-radius: 50%; transition: transform 150ms var(--ease), width 150ms var(--ease); }
+.switch input:checked + span { background: var(--accent); border-color: var(--accent); }
+.switch input:checked + span::after { width: 12px; height: 12px; top: 3px; left: 3px; transform: translateX(20px); background: #10151c; }
+.switch input:focus-visible + span { outline: 2px solid var(--text); outline-offset: 2px; }
+
+/* Segmented control: <div class="seg" role="radiogroup"><button role="radio" aria-checked> */
+.seg { display: inline-flex; padding: 2px; border-radius: 8px; background: var(--field); border: 1px solid var(--ctl-border); flex: none; }
+.seg button { height: 28px; padding: 0 14px; border: 0; border-radius: 6px; background: transparent; color: #e6e6ea; }
+.seg button:hover { background: var(--hover); }
+.seg button[aria-checked="true"] { background: var(--accent); color: var(--accent-fg); font-weight: 600; }
+
+::-webkit-scrollbar { width: 12px; }
+::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.24); border-radius: 12px; border: 4px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background-color: rgba(255, 255, 255, 0.4); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; }
+}

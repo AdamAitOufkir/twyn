@@ -9,7 +9,7 @@ use std::sync::{Arc, LazyLock};
 use tandem_core::node::{LinkState, Node, NodeConfig, NodeEvents, PathKind, Role, ThumbSource};
 use tandem_core::protocol::{
     ClipboardContent, ClipboardItem, DeviceStatus, InputEvent, Message, MouseButton, Notification,
-    NotificationActionDef, SpecialKey,
+    NotificationActionDef, SpecialKey, Wallpaper, WallpaperKind,
 };
 use tandem_core::transfer::{FileSource, FileStore, TransferEvent, TransferState};
 use tandem_core::{DeviceId, DeviceInfo, HistoryItem, HistoryKind, Platform, now_ms};
@@ -244,6 +244,13 @@ pub enum Delivered {
     Later,
 }
 
+/// Which wallpaper of the phone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum WallpaperSlot {
+    Home,
+    Lock,
+}
+
 #[derive(Clone, Copy, Debug, uniffi::Enum)]
 pub enum TransferStatus {
     Active,
@@ -323,6 +330,8 @@ pub struct DirectWifi {
 #[uniffi::export(with_foreign)]
 pub trait Listener: Send + Sync {
     fn on_link(&self, peer: PeerInfo);
+    /// The PC said hello on a new link; `protocol` tells which kinds it understands.
+    fn on_hello(&self, peer: PeerInfo, protocol: u16);
     fn on_incoming(&self, peer: PeerInfo, msg: Incoming);
     fn on_transfer(&self, t: Transfer);
     fn on_history(&self, e: HistoryEntry);
@@ -429,6 +438,9 @@ impl Events {
 impl NodeEvents for Events {
     fn link_changed(&self, peer: &DeviceInfo, state: LinkState) {
         self.l.on_link(peer_info(peer, state));
+    }
+    fn hello(&self, peer: &DeviceInfo, protocol: u16) {
+        self.l.on_hello(self.info(peer), protocol);
     }
     fn message(&self, peer: &DeviceInfo, msg: &Message) {
         let m = match msg {
@@ -719,6 +731,25 @@ impl TandemNode {
             battery_percent,
             charging,
         }));
+    }
+
+    /// Sends a small copy of a wallpaper (empty data = none) over the live link.
+    /// Returns false, sending nothing, when the PC is not connected or is too
+    /// old to understand it (an old PC would drop the link).
+    pub fn send_wallpaper(&self, slot: WallpaperSlot, mime: String, data: Vec<u8>) -> bool {
+        let Ok(peer) = self.target() else { return false };
+        if self.node.peer_protocol(peer).unwrap_or(0) < 2 {
+            return false;
+        }
+        self.fire(Message::Wallpaper(Wallpaper {
+            kind: match slot {
+                WallpaperSlot::Home => WallpaperKind::Home,
+                WallpaperSlot::Lock => WallpaperKind::Lock,
+            },
+            mime,
+            data,
+        }));
+        true
     }
 
     pub fn send_file(&self, file: Arc<dyn OutgoingFile>) -> Result<String, TandemError> {

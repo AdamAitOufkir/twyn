@@ -2,26 +2,25 @@ package app.tandem.android.ui
 
 import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -36,10 +35,16 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.tandem.android.core.Core
 import app.tandem.android.core.connected
@@ -58,37 +63,20 @@ import uniffi.tandem_ffi.Key
 fun TouchpadScreen() {
     val view = LocalView.current
     val peers by Core.peers.collectAsStateWithLifecycle()
-    val live = peers.any { it.link.connected }
+    val pc = peers.firstOrNull { it.link.connected } ?: peers.lastOrNull()
     // Sentinel keeps the IME's backspace working on an "empty" field.
     var field by remember { mutableStateOf(TextFieldValue(" ", TextRange(1))) }
 
-    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).imePadding()) {
-        BigTitle("Touchpad", if (live) "Move with one finger · tap to click · two fingers to scroll or right-click" else "Connect to your PC to use the touchpad")
-        Box(
-            Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp).clip(MaterialTheme.shapes.large)
-                .background(MaterialTheme.colorScheme.surfaceContainer)
-                .pointerInput(Unit) { trackpad { view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) } },
-            contentAlignment = Alignment.Center,
-        ) {
-            Text("Touchpad", color = MaterialTheme.colorScheme.outline)
-        }
-        Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            FilledTonalButton(onClick = { Core.sendInput(Input.Click(Button.LEFT, 1u)) }, modifier = Modifier.weight(1f).height(52.dp)) { Text("Left") }
-            FilledTonalButton(onClick = { Core.sendInput(Input.Click(Button.RIGHT, 1u)) }, modifier = Modifier.weight(1f).height(52.dp)) { Text("Right") }
-        }
-        Row(
-            Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            val keys = listOf(
-                "Esc" to Key.Escape, "Tab" to Key.Tab, "←" to Key.Left, "↑" to Key.Up, "↓" to Key.Down, "→" to Key.Right,
-                "⏯" to Key.PlayPause, "⏮" to Key.PrevTrack, "⏭" to Key.NextTrack, "🔉" to Key.VolumeDown, "🔊" to Key.VolumeUp, "🔇" to Key.Mute,
-            )
-            keys.forEach { (label, k) -> OutlinedButton(onClick = { Core.sendInput(Input.Key(k, 0u)) }) { Text(label) } }
-        }
-        OutlinedTextField(
-            value = field,
-            onValueChange = { v ->
+    TouchpadView(
+        pc = pc?.name ?: "your PC",
+        live = pc?.link?.connected == true,
+        pad = Modifier.pointerInput(Unit) { trackpad { view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) } },
+        onClick = { Core.sendInput(Input.Click(it, 1u)) },
+        onKey = { Core.sendInput(Input.Key(it, 0u)) },
+    ) { hint ->
+        Field(
+            field,
+            onChange = { v ->
                 val old = field.text
                 val new = v.text
                 when {
@@ -100,19 +88,70 @@ fun TouchpadScreen() {
                 // Keep a short buffer so autocorrect works, reset when it grows.
                 field = if (new.length > 40 || new.isEmpty()) TextFieldValue(" ", TextRange(1)) else v
             },
-            placeholder = { Text("Type on your PC") },
-            leadingIcon = { Ic(Ico.Keyboard, 20.dp) },
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-            keyboardActions = KeyboardActions(onSend = {
+            hint = hint,
+            icon = Ico.Keyboard,
+            empty = field.text.isBlank(),
+            keyboard = KeyboardOptions(imeAction = ImeAction.Send),
+            actions = KeyboardActions(onSend = {
                 Core.sendInput(Input.Key(Key.Enter, 0u))
                 field = TextFieldValue(" ", TextRange(1))
             }),
-            singleLine = true,
-            shape = MaterialTheme.shapes.large,
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
         )
-        Spacer(Modifier.height(4.dp))
     }
+}
+
+private class PadKey(val key: Key, val label: String, val icon: Glyph? = null)
+
+private val KEYS = listOf(
+    listOf(
+        PadKey(Key.Escape, "Esc"), PadKey(Key.Tab, "Tab"), PadKey(Key.Left, "Left arrow", Ico.Left),
+        PadKey(Key.Up, "Up arrow", Ico.Up), PadKey(Key.Down, "Down arrow", Ico.Down), PadKey(Key.Right, "Right arrow", Ico.Right),
+    ),
+    listOf(
+        PadKey(Key.PrevTrack, "Previous track", Ico.Prev), PadKey(Key.PlayPause, "Play or pause", Ico.Play), PadKey(Key.NextTrack, "Next track", Ico.Next),
+        PadKey(Key.Mute, "Mute", Ico.Mute), PadKey(Key.VolumeDown, "Volume down", Ico.VolumeDown), PadKey(Key.VolumeUp, "Volume up", Ico.VolumeUp),
+    ),
+)
+
+@Composable
+fun TouchpadView(pc: String, live: Boolean, pad: Modifier, onClick: (Button) -> Unit, onKey: (Key) -> Unit, typing: @Composable (String) -> Unit) {
+    val skin = LocalSkin.current
+    Column(Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 20.dp)) {
+        Row(Modifier.fillMaxWidth().height(60.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text("Touchpad", Modifier.semantics { heading() }, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+            if (live) Small(pc, color = Good) else Small("Not connected", color = Warn)
+        }
+        Panel(Modifier.weight(1f)) {
+            Box(Modifier.weight(1f).fillMaxWidth().then(pad), contentAlignment = Alignment.BottomStart) {
+                Small("Tap to click, two fingers to scroll or right-click.\nDouble-tap and hold to drag.", Modifier.padding(horizontal = 20.dp, vertical = 18.dp))
+            }
+            Line()
+            Row(Modifier.height(64.dp)) {
+                PadButton("Left", Modifier.weight(1f)) { onClick(Button.LEFT) }
+                Box(Modifier.width(1.dp).fillMaxHeight().background(skin.line))
+                PadButton("Right", Modifier.weight(1f)) { onClick(Button.RIGHT) }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        KEYS.forEach { row ->
+            Row(Modifier.padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                row.forEach { k ->
+                    val shape = RoundedCornerShape(14.dp)
+                    Box(
+                        Modifier.weight(1f).height(48.dp).clip(shape).background(skin.control).border(1.dp, skin.border, shape)
+                            .clickable(role = Role.Button) { onKey(k.key) }.semantics { contentDescription = k.label },
+                        contentAlignment = Alignment.Center,
+                    ) { if (k.icon != null) Ic(k.icon, 23.dp) else Text(k.label, fontSize = 14.sp) }
+                }
+            }
+        }
+        Box(Modifier.padding(top = 2.dp, bottom = 14.dp)) { typing("Type on $pc") }
+    }
+}
+
+@Composable
+private fun PadButton(label: String, modifier: Modifier, onClick: () -> Unit) {
+    Box(modifier.fillMaxHeight().clickable(role = Role.Button, onClick = onClick), contentAlignment = Alignment.Center) { Text(label, fontSize = 15.sp) }
 }
 
 private const val TAP_SLOP = 12f

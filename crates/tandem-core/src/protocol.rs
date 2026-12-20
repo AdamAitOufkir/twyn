@@ -9,7 +9,9 @@ use serde::{Deserialize, Serialize};
 use crate::identity::DeviceInfo;
 use crate::pairing::WifiDirectCredentials;
 
-pub const PROTOCOL_VERSION: u16 = 1;
+/// 2: adds [`Message::Wallpaper`]. Send newer kinds only to a peer whose
+/// `Hello` says it understands them (see `Node::peer_protocol`).
+pub const PROTOCOL_VERSION: u16 = 2;
 
 pub type TransferId = [u8; 16];
 
@@ -61,6 +63,23 @@ pub enum Message {
 
     /// Phone status shown on the PC (sent on connect and when it changes).
     Status(DeviceStatus),
+
+    /// Phone → PC, protocol 2+: a small copy of the phone's wallpaper, for the
+    /// PC window's background. Empty `data` means "none": forget it.
+    Wallpaper(Wallpaper),
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Wallpaper {
+    pub kind: WallpaperKind,
+    pub mime: String,
+    pub data: Vec<u8>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WallpaperKind {
+    Home,
+    Lock,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

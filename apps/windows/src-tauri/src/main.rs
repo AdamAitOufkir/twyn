@@ -5,6 +5,7 @@
 
 mod app;
 mod thumbs;
+mod wallpaper;
 mod win;
 
 use std::path::PathBuf;
@@ -32,10 +33,16 @@ pub fn open_window(app: &AppHandle) {
         let _ = w.set_focus();
         return;
     }
+    // Our own title bar (drawn by the page), so the background runs under it.
     let _ = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
         .title(APP_NAME)
         .inner_size(1000.0, 680.0)
         .min_inner_size(780.0, 540.0)
+        .decorations(false)
+        .shadow(true)
+        .theme(Some(tauri::Theme::Dark))
+        // Shown before the page paints and at the edges while resizing.
+        .background_color(tauri::window::Color(28, 28, 31, 255))
         .center()
         .build();
 }
@@ -170,6 +177,11 @@ fn thumb_response(app: &App, path: &str) -> tauri::http::Response<Vec<u8>> {
             .and_then(|n| n.history().thumb(id).ok().flatten())
     {
         return thumbs::jpeg(&t, 3600);
+    }
+    if let Some(file) = path.strip_prefix("/w/").and_then(|w| wallpaper::path(&app.data_dir, w))
+        && let Ok(bytes) = std::fs::read(file)
+    {
+        return thumbs::jpeg(&bytes, 0);
     }
     if let Some(file) = path.strip_prefix("/f/").and_then(thumbs::percent_decode)
         && app.is_transfer_location(&file)

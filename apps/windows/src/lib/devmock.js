@@ -22,6 +22,35 @@ function fakeThumb(hue) {
   return c.toDataURL("image/jpeg", 0.7);
 }
 
+// A stand-in phone wallpaper. ?wall=light gives a near-white one (the hard case for
+// white text), ?wall=none none at all.
+function fakeWallpaper(light) {
+  const c = document.createElement("canvas");
+  c.width = 540;
+  c.height = 1170;
+  const g = c.getContext("2d");
+  const sky = g.createLinearGradient(0, 0, 0, 1170);
+  if (light) {
+    sky.addColorStop(0, "#F4F8FC");
+    sky.addColorStop(1, "#FFFFFF");
+  } else {
+    sky.addColorStop(0, "#14233F");
+    sky.addColorStop(0.5, "#5E3C6E");
+    sky.addColorStop(1, "#E39A6B");
+  }
+  g.fillStyle = sky;
+  g.fillRect(0, 0, 540, 1170);
+  g.fillStyle = light ? "#DDE7F1" : "#2A1F3D";
+  g.beginPath();
+  g.moveTo(0, 900);
+  g.quadraticCurveTo(270, 760, 540, 880);
+  g.lineTo(540, 1170);
+  g.lineTo(0, 1170);
+  g.fill();
+  return c.toDataURL("image/jpeg", 0.8);
+}
+const wallMode = new URLSearchParams(location.search).get("wall");
+
 const settings = {
   device_name: "Desktop PC",
   download_dir: "C:\\Users\\you\\Downloads\\Twyn",
@@ -32,6 +61,10 @@ const settings = {
   history_days: 30,
   relay_url: "",
   wifi_direct: true,
+  theme: new URLSearchParams(location.search).get("theme") ?? "dark",
+  wallpaper_source: "lock",
+  wallpaper_auto_color: wallMode === "light",
+  wallpaper_style: new URLSearchParams(location.search).get("style") ?? "muted",
 };
 
 const view = {
@@ -43,6 +76,12 @@ const view = {
   hotspot: "On",
   settings,
   phone_status: { battery_percent: 76, charging: true },
+  wallpapers:
+    wallMode === "none"
+      ? {}
+      : wallMode === "light"
+        ? { lock: { bright: 0.99, tint: "#78AEF5", version: 1 } }
+        : { lock: { bright: 0.46, tint: "#E9A07A", version: 1 }, home: { bright: 0.4, tint: "#6FC7B6", version: 1 } },
   peers: [{ id: "p1", name: "Galaxy S26 Ultra", state: "connected", path: "lan" }],
   transfers: [
     { id: "t1", name: "Screenshot_20261219_201455.png", incoming: true, state: "active", size: 2_400_000, done: 1_500_000, peer: "Galaxy S26 Ultra", thumb: fakeThumb(200) },
@@ -56,17 +95,18 @@ const view = {
   ],
 };
 
-const thumbs = { f: { "C:\\x.jpg": fakeThumb(20) }, h: { 1: fakeThumb(200), 3: fakeThumb(280), 5: fakeThumb(20) } };
+const wallImg = fakeWallpaper(wallMode === "light");
+const thumbs = { w: { lock: wallImg, home: wallImg }, f: { "C:\\x.jpg": fakeThumb(20) }, h: { 1: fakeThumb(200), 3: fakeThumb(280), 5: fakeThumb(20) } };
 window.__twynThumb = (kind, key) => thumbs[kind][key] ?? "";
 for (const t of view.transfers) t.preview = !!t.thumb && t.state === "done";
 
 const history = [
-  { id: 1, kind: "File", title: "Screenshot_20261219_201455.png", detail: "2.3 MB", incoming: true, peer: "Galaxy S26 Ultra", at_ms: now - 3 * min, payload: "C:\\s.png", thumb: fakeThumb(200) },
+  { id: 1, kind: "File", title: "Screenshot_20261219_201455.png", detail: "Receiving · 2.4 MB", incoming: true, peer: "Galaxy S26 Ultra", at_ms: now - 3 * min, payload: "C:\\s.png", thumb: fakeThumb(200) },
   { id: 2, kind: "Clipboard", title: "https://github.com/AdamAitOufkir/twyn", detail: "Text", incoming: false, peer: "Galaxy S26 Ultra", at_ms: now - 9 * min, payload: "https://github.com/AdamAitOufkir/twyn" },
-  { id: 3, kind: "Clipboard", title: "Image", detail: "Screenshot · 1080 × 2340", incoming: true, peer: "Galaxy S26 Ultra", at_ms: now - 30 * min, thumb: fakeThumb(280) },
+  { id: 3, kind: "Clipboard", title: "Image · 473 KB", detail: "Clipboard from Galaxy S26 Ultra", incoming: true, peer: "Galaxy S26 Ultra", at_ms: now - 30 * min, thumb: fakeThumb(280) },
   { id: 4, kind: "Notification", title: "Sam: Are you coming tonight?", detail: "Messages", incoming: true, peer: "Galaxy S26 Ultra", at_ms: now - 50 * min },
-  { id: 5, kind: "File", title: "IMG_20261218_101002.jpg", detail: "3.6 MB", incoming: true, peer: "Galaxy S26 Ultra", at_ms: now - 26 * 60 * min, payload: "C:\\x.jpg", thumb: fakeThumb(20) },
-  { id: 6, kind: "File", title: "Quarterly report.pdf", detail: "801 KB", incoming: false, peer: "Galaxy S26 Ultra", at_ms: now - 27 * 60 * min, payload: "C:\\r.pdf" },
+  { id: 5, kind: "File", title: "IMG_20261218_101002.jpg", detail: "Received · 3.6 MB", incoming: true, peer: "Galaxy S26 Ultra", at_ms: now - 26 * 60 * min, payload: "C:\\x.jpg", thumb: fakeThumb(20) },
+  { id: 6, kind: "File", title: "Quarterly report.pdf", detail: "Sent · 801 KB", incoming: false, peer: "Galaxy S26 Ultra", at_ms: now - 27 * 60 * min, payload: "C:\\r.pdf" },
 ];
 
 for (const h of history) h.has_thumb = !!h.thumb;
@@ -76,6 +116,7 @@ mockIPC(
   (cmd, args) => {
     switch (cmd) {
       case "get_state": return structuredClone(view);
+      case "plugin:window|is_maximized": return false;
       case "save_settings": Object.assign(settings, args.settings); return null;
       case "history": {
         const q = (args.query ?? "").toLowerCase();
@@ -89,3 +130,10 @@ mockIPC(
   },
   { shouldMockEvents: true },
 );
+
+// From the console: __link("offline" | "connecting" | "connected"), __unpair(), __paired().
+import { emit } from "@tauri-apps/api/event";
+const phone = view.peers[0];
+window.__link = (state) => { phone.state = state; view.peers = [phone]; return emit("changed"); };
+window.__unpair = () => { view.peers = []; return emit("changed"); };
+window.__paired = async () => { await window.__link("connected"); return emit("paired", phone.name); };

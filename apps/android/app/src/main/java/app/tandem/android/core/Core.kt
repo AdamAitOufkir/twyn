@@ -111,8 +111,9 @@ object Core {
                         ReceivedFilesImpl(ctx, prefs),
                         listener,
                     )
-                    _node.value = n
+                    // Peers first, or the pairing screen would flash at start.
                     _peers.value = n.peers()
+                    _node.value = n
                     _startError.value = null
                     watchNetwork()
                     if (n.peers().isNotEmpty()) LinkService.start(ctx)
@@ -136,8 +137,9 @@ object Core {
     suspend fun pair(qr: String): PeerInfo {
         val n = node()
         val p = withMulticast { n.pair(qr.trim()) }
-        _peers.value = n.peers()
+        // First, so that Home doesn't flash before the "Linked" screen.
         prefs.setOnboarded(false)
+        _peers.value = n.peers()
         LinkService.start(ctx)
         return p
     }
@@ -211,6 +213,7 @@ object Core {
 
     private val listener = object : Listener {
         override fun onLink(peer: PeerInfo) = peersChanged()
+        override fun onHello(peer: PeerInfo, protocol: UShort) = WallpaperSync.onHello(protocol.toInt())
         override fun onPaired(peer: PeerInfo) = peersChanged()
         override fun onUnpaired(peer: PeerInfo) {
             peersChanged()

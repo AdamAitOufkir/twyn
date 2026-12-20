@@ -336,3 +336,42 @@ async fn previews_for_images() {
     pc.shutdown();
     phone.shutdown();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn hello_reports_protocol_and_wallpaper_arrives() {
+    use tandem_core::protocol::{PROTOCOL_VERSION, Wallpaper, WallpaperKind};
+    let (pc_dir, ph_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (pc, mut pc_rx) = start(pc_dir.path(), Role::Hub, None, true).await;
+    let (phone, mut ph_rx) = start(ph_dir.path(), Role::Satellite, None, true).await;
+    let qr = pc.begin_pairing().await.unwrap();
+    let pc_info = phone.pair(&qr).await.unwrap();
+    wait(&mut ph_rx, 5, |e| {
+        matches!(e, Ev::Link(LinkState::Connected(PathKind::Lan))).then_some(())
+    })
+    .await;
+
+    // The PC's Hello arrives shortly after the link comes up.
+    let mut seen = None;
+    for _ in 0..50 {
+        seen = phone.peer_protocol(pc_info.id);
+        if seen.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(seen, Some(PROTOCOL_VERSION));
+
+    let w = Message::Wallpaper(Wallpaper {
+        kind: WallpaperKind::Lock,
+        mime: "image/jpeg".into(),
+        data: vec![7; 90_000],
+    });
+    phone.send_if_live(pc_info.id, &w).await.unwrap();
+    let got = wait(&mut pc_rx, 5, |e| match e {
+        Ev::Msg(m @ Message::Wallpaper(_)) => Some(m.clone()),
+        _ => None,
+    })
+    .await;
+    assert_eq!(got, w);
+    assert!(!w.is_mailable(), "wallpapers are live-only");
+}

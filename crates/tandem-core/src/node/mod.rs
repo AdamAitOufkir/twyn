@@ -134,6 +134,8 @@ impl NodeConfig {
 #[allow(unused_variables)]
 pub trait NodeEvents: Send + Sync + 'static {
     fn link_changed(&self, peer: &DeviceInfo, state: LinkState) {}
+    /// The peer said hello on a new link. `protocol` says which message kinds it understands.
+    fn hello(&self, peer: &DeviceInfo, protocol: u16) {}
     /// Notifications, clipboard, input, replies… (not file transfer messages).
     fn message(&self, peer: &DeviceInfo, msg: &Message) {}
     fn transfer(&self, peer: &DeviceInfo, ev: &TransferEvent) {}
@@ -199,6 +201,8 @@ struct Link {
     tasks: Vec<AbortHandle>,
     last_rx: Arc<AtomicU64>,
     last_tx: Arc<AtomicU64>,
+    /// From the peer's `Hello`; 0 until it arrives.
+    peer_protocol: Arc<AtomicU16>,
 }
 
 impl Drop for Link {
@@ -399,6 +403,13 @@ impl Node {
 
     pub fn state(&self, peer: DeviceId) -> LinkState {
         self.0.state(peer)
+    }
+
+    /// The protocol version the peer announced on the current live link, if any.
+    pub fn peer_protocol(&self, peer: DeviceId) -> Option<u16> {
+        let links = self.0.links.lock().unwrap();
+        let v = links.get(&peer)?.peer_protocol.load(Ordering::SeqCst);
+        (v > 0).then_some(v)
     }
 
     /// Hub: create a QR code; it stays valid for 5 minutes or one pairing.
@@ -848,12 +859,25 @@ impl Inner {
         let last_tx = Arc::new(AtomicU64::new(now_ms()));
         let tx = Arc::new(AsyncMutex::new(tx));
 
+        let peer_protocol = Arc::new(AtomicU16::new(0));
+
         let me = self.clone();
         let lr = last_rx.clone();
+        let pp = peer_protocol.clone();
         let reader = tokio::spawn(async move {
-            while let Ok(m) = rx.recv().await {
-                lr.store(now_ms(), Ordering::SeqCst);
-                me.clone().dispatch(peer, m).await;
+            loop {
+                match rx.recv().await {
+                    Ok(m) => {
+                        lr.store(now_ms(), Ordering::SeqCst);
+                        if let Message::Hello { protocol, .. } = &m {
+                            pp.store((*protocol).max(1), Ordering::SeqCst);
+                        }
+                        me.clone().dispatch(peer, m).await;
+                    }
+                    // A kind from a newer version: skip it, keep the link.
+                    Err(Error::Encoding(_)) => lr.store(now_ms(), Ordering::SeqCst),
+                    Err(_) => break,
+                }
             }
             me.link_lost(peer, epoch);
         });
@@ -876,6 +900,7 @@ impl Inner {
                 tasks,
                 last_rx,
                 last_tx,
+                peer_protocol,
             },
         );
         drop(old);
@@ -955,7 +980,12 @@ impl Inner {
             Message::Ping { nonce } => {
                 let _ = self.send_live(peer, &Message::Pong { nonce }).await;
             }
-            Message::Pong { .. } | Message::Hello { .. } | Message::PairingAccept { .. } => {}
+            Message::Hello { protocol, .. } => {
+                if let Some(p) = self.peer(peer) {
+                    self.ev.hello(&p.info, protocol);
+                }
+            }
+            Message::Pong { .. } | Message::PairingAccept { .. } => {}
             Message::File(fm) => self.on_file(peer, fm).await,
             Message::Unpair => self.forget(peer),
             other => {

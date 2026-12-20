@@ -60,6 +60,9 @@ impl Listener for PhoneTap {
     fn on_link(&self, p: PeerInfo) {
         let _ = self.0.send(format!("link {:?}", p.link));
     }
+    fn on_hello(&self, _: PeerInfo, protocol: u16) {
+        let _ = self.0.send(format!("hello {protocol}"));
+    }
     fn on_incoming(&self, _: PeerInfo, m: Incoming) {
         let _ = self.0.send(format!("in {m:?}"));
     }

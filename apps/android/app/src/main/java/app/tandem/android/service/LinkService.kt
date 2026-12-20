@@ -64,6 +64,7 @@ class LinkService : Service() {
         ContextCompat.registerReceiver(this, screenOn, IntentFilter(Intent.ACTION_USER_PRESENT), ContextCompat.RECEIVER_NOT_EXPORTED)
         ContextCompat.registerReceiver(this, battery, IntentFilter(Intent.ACTION_BATTERY_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED)
         screenshots.sync()
+        app.tandem.android.core.WallpaperSync.watch(this)
     }
 
     override fun onDestroy() {

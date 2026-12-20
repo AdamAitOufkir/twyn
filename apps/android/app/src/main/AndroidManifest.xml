@@ -21,6 +21,10 @@
     <!-- Only asked for when "Send screenshots to the PC" is turned on: to notice new screenshots. -->
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Only asked for when "Send wallpaper to the PC" is turned on: Android 13+ shows
+         the real wallpaper only to apps with all files access. Twyn reads nothing else. -->
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
+        tools:ignore="ScopedStorage" />
     <!-- One-tap "don't put Twyn to sleep" request (Samsung's battery manager). -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 

@@ -36,11 +36,25 @@ export function thumbSrc(kind, key) {
   return `http://thumb.localhost/${kind}/${encodeURIComponent(key)}`;
 }
 
+// The phone's wallpaper as the PC stored it; `version` changes with each new picture.
+export function wallSrc(which, version) {
+  const u = thumbSrc("w", which);
+  return u.startsWith("http") ? `${u}?v=${version}` : u;
+}
+
 export function size(n) {
   if (n >= 1 << 30) return (n / (1 << 30)).toFixed(1) + " GB";
   if (n >= 1 << 20) return (n / (1 << 20)).toFixed(1) + " MB";
   if (n >= 1 << 10) return Math.round(n / 1024) + " KB";
   return n + " B";
+}
+
+// "From Galaxy S26 · 2 MB". The stored detail repeats the direction ("Received · 2 MB",
+// "Clipboard from Galaxy S26"), so that part is left out.
+export function historyLine(it) {
+  const who = `${it.incoming ? "From" : "To"} ${it.peer}`;
+  const detail = it.kind === "Clipboard" ? "" : it.detail.replace(/^(Received|Sent) · /, "");
+  return detail ? `${who} · ${detail}` : who;
 }
 
 export function ago(ms) {

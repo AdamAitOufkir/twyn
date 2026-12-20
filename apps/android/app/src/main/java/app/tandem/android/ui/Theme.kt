@@ -1,134 +1,212 @@
 package app.tandem.android.ui
 
-import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.size
-import androidx.compose.material3.ColorScheme
-import androidx.compose.material3.Icon
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Shapes
-import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.vector.addPathNodes
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.foundation.shape.RoundedCornerShape
 
-// One UI–flavoured Material 3: soft grey canvas, big rounded white cards,
-// large titles, one blue accent. Same palette as the Windows app.
-private val Light: ColorScheme = lightColorScheme(
-    primary = Color(0xFF2F5BEA),
-    onPrimary = Color.White,
-    primaryContainer = Color(0xFFE1E8FF),
-    onPrimaryContainer = Color(0xFF14307F),
-    secondaryContainer = Color(0xFFE6E9F0),
-    background = Color(0xFFF2F4F8),
-    onBackground = Color(0xFF111318),
-    surface = Color(0xFFF2F4F8),
-    surfaceContainer = Color.White,
-    surfaceContainerHigh = Color.White,
-    surfaceContainerLow = Color.White,
-    onSurface = Color(0xFF111318),
-    onSurfaceVariant = Color(0xFF5B6270),
-    outline = Color(0xFFD5D9E0),
-    outlineVariant = Color(0xFFE3E6EB),
-    error = Color(0xFFB3261E),
-    tertiary = Color(0xFF157F3C),
-)
+/** The themes in Settings. Same names and look as the Windows app. */
+enum class AppTheme(val id: String, val label: String) {
+    Dark("dark", "Dark"),
+    Wallpaper("wallpaper", "Wallpaper"),
+    Dusk("dusk", "Dusk"),
+    Coast("coast", "Coast"),
+    Plain("plain", "Plain"),
+    ;
 
-private val Dark: ColorScheme = darkColorScheme(
-    primary = Color(0xFF7A9BFF),
-    onPrimary = Color(0xFF0B1A4A),
-    primaryContainer = Color(0xFF26324F),
-    onPrimaryContainer = Color(0xFFD9E2FF),
-    secondaryContainer = Color(0xFF262B35),
-    background = Color(0xFF0E1014),
-    onBackground = Color(0xFFE8EAEE),
-    surface = Color(0xFF0E1014),
-    surfaceContainer = Color(0xFF171A21),
-    surfaceContainerHigh = Color(0xFF1D2129),
-    surfaceContainerLow = Color(0xFF171A21),
-    onSurface = Color(0xFFE8EAEE),
-    onSurfaceVariant = Color(0xFFA3AAB6),
-    outline = Color(0xFF353B47),
-    outlineVariant = Color(0xFF2A2F39),
-    error = Color(0xFFFF8A80),
-    tertiary = Color(0xFF5FD08A),
-)
-
-@Composable
-fun TandemTheme(content: @Composable () -> Unit) {
-    val base = Typography()
-    MaterialTheme(
-        colorScheme = if (isSystemInDarkTheme()) Dark else Light,
-        typography = base.copy(
-            headlineLarge = TextStyle(fontSize = 34.sp, fontWeight = FontWeight.Normal, lineHeight = 40.sp),
-            titleLarge = base.titleLarge.copy(fontWeight = FontWeight.SemiBold),
-            titleMedium = base.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-        ),
-        shapes = Shapes(
-            small = RoundedCornerShape(12.dp),
-            medium = RoundedCornerShape(20.dp),
-            large = RoundedCornerShape(26.dp),
-        ),
-    ) {
-        // A Surface sets the default text/icon color to onBackground, so text
-        // without an explicit color stays readable in both light and dark mode.
-        Surface(color = MaterialTheme.colorScheme.background, contentColor = MaterialTheme.colorScheme.onBackground, content = content)
+    companion object {
+        fun of(id: String?) = entries.firstOrNull { it.id == id } ?: Dark
     }
 }
 
-/** Small line-icon set (same drawings as the Windows app). */
-object Ico {
-    private fun icon(name: String, vararg d: String): ImageVector {
-        val b = ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f)
-        d.forEach {
-            b.addPath(
-                pathData = addPathNodes(it),
-                stroke = SolidColor(Color.Black),
-                strokeLineWidth = 1.8f,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round,
-            )
+/** The phone's own wallpaper and what was measured from it. */
+@Immutable
+class Wall(val image: ImageBitmap, val bright: Float, val accent: Color)
+
+// Text is always light on a dark window; dark text goes on the accent.
+val Ink = Color(0xFFF3F3F5)
+val OnAccent = Color(0xFF0E1622)
+val Good = Color(0xFFA6DDB8)
+val Warn = Color(0xFFF2C661)
+val Bad = Color(0xFFFF9A8F)
+private val Sky = Color(0xFF78AEF5)
+
+/** What kind of thing a row is about. Only the vivid themes color it. */
+enum class Hue(val color: Color) { Image(Color(0xFFF4AE84)), File(Sky), Clip(Color(0xFF74D6C4)), Alert(Warn) }
+
+/**
+ * The colors of one theme. Over a picture, the picture is blurred and dimmed, and
+ * dimmed more the brighter it is, so light text stays readable even on white.
+ */
+@Immutable
+class Skin(
+    val picture: ImageBitmap?,
+    private val vivid: Boolean,
+    val accent: Color,
+    bright: Float,
+    glass: Color,
+    muted: Boolean = false,
+) {
+    private val g = picture != null
+    val scrim = if (muted) 0.51f else 0.26f + bright * (if (vivid) 0.40f else 0.42f)
+    val lift = if (muted) 0.51f else (if (vivid) 0.80f - bright * 0.15f else 0.72f - bright * 0.24f)
+    val saturation = if (vivid) 1.3f else 0.75f
+    val blur = if (vivid) 14.dp else 18.dp
+
+    val base = if (g) Color(0xFF141416) else Color(0xFF1A1A1D)
+    val card = if (g) glass.copy(alpha = (if (vivid) 0.50f else 0.42f) + bright * 0.12f) else Color(0xFF26262A)
+    val border = Color.White.copy(alpha = if (g) 0.12f else 0.07f)
+    val line = Color.White.copy(alpha = if (g) 0.10f else 0.07f)
+    val control = if (g) Color.White.copy(alpha = 0.12f) else Color(0xFF333338)
+    val field = Color.Black.copy(alpha = 0.32f)
+    val bar = if (g) Color(0x8C0C0B10) else Color(0xFF202024)
+    val soft = if (g) Color(0xFFD6D6DC) else Color(0xFFBDBDC4)
+
+    fun hue(h: Hue) = if (vivid) h.color else accent
+
+    companion object {
+        fun of(theme: AppTheme, wall: Wall?): Skin = when (theme) {
+            AppTheme.Dusk -> Skin(Art.dusk, true, Color(0xFFF4AE84), 0.45f, Color(40, 20, 34))
+            AppTheme.Coast -> Skin(Art.coast, true, Color(0xFF74D6C4), 0.42f, Color(6, 30, 34))
+            AppTheme.Plain -> Skin(null, false, Sky, 0f, Color.Black)
+            // Until the wallpaper can be read, this theme looks like Dark.
+            AppTheme.Wallpaper if wall != null -> Skin(wall.image, false, wall.accent, wall.bright, Color(18, 18, 22))
+            else -> Skin(Art.dusk, false, Sky, 0.45f, Color(18, 18, 22), muted = true)
         }
-        return b.build()
     }
-
-    val Home = icon("home", "M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z")
-    val History = icon("history", "M12 7v5l3 2M3.5 12a8.5 8.5 0 1 0 2.5-6M3 4v4h4")
-    val Settings = icon("settings", "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z", "M19.4 12a7.4 7.4 0 0 0-.1-1.2l2-1.6-2-3.4-2.4 1a7.6 7.6 0 0 0-2-1.2L14.5 3h-4l-.4 2.6a7.6 7.6 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.6a7.4 7.4 0 0 0 0 2.4l-2 1.6 2 3.4 2.4-1a7.6 7.6 0 0 0 2 1.2l.4 2.6h4l.4-2.6a7.6 7.6 0 0 0 2-1.2l2.4 1 2-3.4-2-1.6c.1-.4.1-.8.1-1.2z")
-    val Touchpad = icon("touchpad", "M4 4h16v12H4zM4 16v4h8v-4M12 16v4h8v-4")
-    val Pc = icon("pc", "M3 4h18v12H3zM8 20h8M12 16v4")
-    val Download = icon("download", "M12 4v12m0 0-4.5-4.5M12 16l4.5-4.5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4")
-    val Upload = icon("upload", "M12 16V4m0 0-4.5 4.5M12 4l4.5 4.5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4")
-    val Clip = icon("clip", "M9 4h6v3H9z", "M7 5H6a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1h-1")
-    val File = icon("file", "M14 3H7a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V7zm0 0v4h4")
-    val Bell = icon("bell", "M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15zM10 20a2 2 0 0 0 4 0")
-    val X = icon("x", "M6 6l12 12M18 6 6 18")
-    val Search = icon("search", "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zm9 2-4-4")
-    val Check = icon("check", "M5 12.5 10 17 19 7")
-    val Scan = icon("scan", "M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M7 12h10")
-    val Trash = icon("trash", "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13")
-    val Wifi = icon("wifi", "M2 9a15 15 0 0 1 20 0M5.5 12.5a10 10 0 0 1 13 0M9 16a5 5 0 0 1 6 0M12 19.5h.01")
-    val Refresh = icon("refresh", "M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7")
-    val Keyboard = icon("keyboard", "M3 6h18v12H3zM7 10h.01M11 10h.01M15 10h.01M7 14h10")
-    val ArrowIn = icon("in", "M12 4v12m0 0-5-5m5 5 5-5M5 20h14")
-    val ArrowOut = icon("out", "M12 20V8m0 0-5 5m5-5 5 5M5 4h14")
-    val Back = icon("back", "M15 5l-7 7 7 7")
 }
 
+val LocalSkin = staticCompositionLocalOf<Skin> { error("no theme") }
+
 @Composable
-fun Ic(v: ImageVector, size: Dp = 22.dp, tint: Color = LocalContentColor.current, modifier: Modifier = Modifier) =
-    Icon(v, contentDescription = null, tint = tint, modifier = modifier.size(size))
+fun TandemTheme(theme: AppTheme, wall: Wall?, content: @Composable () -> Unit) {
+    val skin = remember(theme, wall) { Skin.of(theme, wall) }
+    // Material's own parts (dialogs, snackbars, ripples) follow the same colors.
+    val scheme = darkColorScheme(
+        primary = skin.accent,
+        onPrimary = OnAccent,
+        secondaryContainer = Color(0xFF33333A),
+        background = skin.base,
+        onBackground = Ink,
+        surface = skin.base,
+        onSurface = Ink,
+        onSurfaceVariant = skin.soft,
+        surfaceContainer = Color(0xFF242428),
+        surfaceContainerHigh = Color(0xFF242428),
+        surfaceContainerHighest = Color(0xFF33333A),
+        inverseSurface = Color(0xFF33333A),
+        inverseOnSurface = Ink,
+        outline = Color(0xFFB8B8BF),
+        error = Bad,
+    )
+    MaterialTheme(
+        colorScheme = scheme,
+        shapes = Shapes(small = RoundedCornerShape(12.dp), medium = RoundedCornerShape(16.dp), large = RoundedCornerShape(20.dp)),
+    ) {
+        CompositionLocalProvider(
+            LocalSkin provides skin,
+            LocalContentColor provides Ink,
+            LocalTextStyle provides TextStyle(fontSize = 16.sp, lineHeight = 22.sp),
+        ) {
+            Box(Modifier.fillMaxSize().background(skin.base)) {
+                skin.picture?.let { Backdrop(it, skin) }
+                content()
+            }
+        }
+    }
+}
+
+/** The blurred, dimmed picture behind every screen. It never moves, so it is drawn once. */
+@Composable
+private fun Backdrop(picture: ImageBitmap, skin: Skin) {
+    Box(Modifier.fillMaxSize().clipToBounds()) {
+        Image(
+            picture,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            colorFilter = remember(skin) { tone(skin.saturation, skin.lift) },
+            // Slightly larger than the screen: the blur fades out at the picture's edges.
+            modifier = Modifier.fillMaxSize().scale(1.14f).blur(skin.blur),
+        )
+        Box(Modifier.fillMaxSize().background(Color(14, 12, 18).copy(alpha = skin.scrim)))
+    }
+}
+
+/** Saturation, then brightness. */
+fun tone(saturation: Float, lift: Float): ColorFilter {
+    val m = ColorMatrix().apply { setToSaturation(saturation) }
+    for (row in 0..2) for (col in 0..2) m[row, col] *= lift
+    return ColorFilter.colorMatrix(m)
+}
+
+/** The two built-in pictures, drawn (not photos), the same as in the Windows app. */
+object Art {
+    val dusk: ImageBitmap by lazy {
+        draw(
+            listOf(0f to 0xFF1E2A55, 0.45f to 0xFF7A4E6E, 0.75f to 0xFFE08A62, 1f to 0xFFF6C08A),
+            Offset(640f, 420f), 92f, 0xFFFFD7A3,
+            "M0 470L120 380L230 440L360 330L480 430L600 360L720 450L850 350L1000 430V680H0Z" to 0xFF5A3F63,
+            "M0 540L150 450L300 520L430 430L560 530L700 460L860 540L1000 480V680H0Z" to 0xFF35284A,
+            "M0 600L200 540L380 610L560 560L760 620L1000 570V680H0Z" to 0xFF1C1830,
+        )
+    }
+    val coast: ImageBitmap by lazy {
+        draw(
+            listOf(0f to 0xFF0B2433, 0.55f to 0xFF1F6F78, 1f to 0xFF9AD8C8),
+            Offset(690f, 110f), 44f, 0xFFEAF6F2,
+            "M0 430C160 380 300 460 470 410S800 360 1000 420V680H0Z" to 0xFF2B8A82,
+            "M0 500C200 450 360 540 560 490S860 450 1000 500V680H0Z" to 0xFF17545A,
+            "M0 580C220 540 420 610 640 570S900 550 1000 590V680H0Z" to 0xFF0B3036,
+        )
+    }
+
+    /** The drawing is 1000 x 680; phones show a tall slice of it around the sun. */
+    private fun draw(sky: List<Pair<Float, Long>>, sun: Offset, r: Float, sunColor: Long, vararg hills: Pair<String, Long>): ImageBitmap {
+        val w = 320
+        val h = 680
+        val out = ImageBitmap(w, h)
+        CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, Canvas(out), Size(w.toFloat(), h.toFloat())) {
+            withTransform({ translate(-480f, 0f) }) {
+                drawRect(
+                    Brush.verticalGradient(*sky.map { it.first to Color(it.second) }.toTypedArray(), startY = 0f, endY = 680f),
+                    size = Size(1000f, 680f),
+                )
+                drawCircle(Color(sunColor), r, sun)
+                hills.forEach { (d, c) -> drawPath(PathParser().parsePathString(d).toPath(), Color(c)) }
+            }
+        }
+        return out
+    }
+}
