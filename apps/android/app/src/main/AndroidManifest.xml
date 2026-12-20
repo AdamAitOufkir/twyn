@@ -10,6 +10,8 @@
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <!-- Joining the PC's direct Wi-Fi when there is no network at all. -->
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
+    <!-- Android 17+: needed to reach the PC on your Wi-Fi. Asked for before scanning the pairing code. -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES"
         android:usesPermissionFlags="neverForLocation" tools:targetApi="33" />
     <!-- The quiet "connected" notification that keeps the link alive. -->

@@ -443,7 +443,19 @@ impl Node {
         } else {
             vec![]
         };
-        if let Some((s, addr)) = lan::race_connect(lan_addrs, Duration::from_secs(2)).await {
+        // Scanning the QR code puts the app in the background, and Android cuts a
+        // background app's network until it is back on screen. A dial made in that
+        // moment fails at once, so keep trying for a few seconds before giving up.
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        let mut hit = None;
+        while !lan_addrs.is_empty() {
+            hit = lan::race_connect(lan_addrs.clone(), Duration::from_secs(2)).await;
+            if hit.is_some() || tokio::time::Instant::now() >= deadline {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(400)).await;
+        }
+        if let Some((s, addr)) = hit {
             let (mut peer, ch) = timeout(
                 HANDSHAKE,
                 pair_with_offer(StreamTransport::new(s), &inner.me, &offer),

@@ -243,12 +243,29 @@ fun PairScreen() {
         }
     }
 
-    fun scan() {
+    fun startScan() {
         val opts = GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build()
         GmsBarcodeScanning.getClient(ctx, opts).startScan()
             .addOnSuccessListener { b -> b.rawValue?.let(::pairWith) }
             .addOnFailureListener { error = "The scanner couldn't start: ${it.message}. You can paste the code instead." }
     }
+
+    // Ask for local network access first: without it Android blocks the connection to the PC.
+    var afterGrant by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val localNet = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        val next = afterGrant
+        afterGrant = null
+        if (ok) next?.invoke() else error = "$appName needs “Nearby devices” to reach your PC on Wi-Fi. Allow it in the app's settings."
+    }
+    fun withLocalNetwork(action: () -> Unit) {
+        if (needsLocalNetwork(ctx)) {
+            afterGrant = action
+            localNet.launch(LOCAL_NETWORK)
+        } else {
+            action()
+        }
+    }
+    fun scan() = withLocalNetwork(::startScan)
 
     Column(
         Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().navigationBarsPadding()
@@ -278,7 +295,7 @@ fun PairScreen() {
             }
             if (manual && !busy) {
                 OutlinedTextField(code, { code = it }, label = { Text("Pairing code from your PC") }, modifier = Modifier.fillMaxWidth())
-                OutlinedButton(onClick = { pairWith(code) }, enabled = code.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Connect") }
+                OutlinedButton(onClick = { withLocalNetwork { pairWith(code) } }, enabled = code.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Connect") }
             }
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         }
@@ -292,6 +309,12 @@ fun ignoringBattery(ctx: Context) =
 
 fun requestBatteryIntent(ctx: Context) =
     Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${ctx.packageName}"))
+
+/** Android 17+ asks before an app may reach devices on your Wi-Fi, like your PC. */
+const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
+
+fun needsLocalNetwork(ctx: Context) = Build.VERSION.SDK_INT >= 37 &&
+    ContextCompat.checkSelfPermission(ctx, LOCAL_NETWORK) != PackageManager.PERMISSION_GRANTED
 
 fun hasPostNotifications(ctx: Context) = Build.VERSION.SDK_INT < 33 ||
     ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
@@ -392,6 +415,9 @@ fun HomeScreen(openTouchpad: () -> Unit) {
     val appName = stringResource(R.string.app_name)
     val pc = peers.firstOrNull { it.link.connected } ?: peers.lastOrNull()
     val recent = remember(tick, pc) { Core.history("", null).take(6) }
+    var resumed by remember { mutableIntStateOf(0) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { resumed++ }
+    val noLocalNetwork = remember(resumed) { needsLocalNetwork(ctx) }
 
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) LinkService.sendUris(ctx, uris)
@@ -403,6 +429,22 @@ fun HomeScreen(openTouchpad: () -> Unit) {
     LazyColumn(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background), contentPadding = PaddingValues(bottom = 24.dp)) {
         item {
             BigTitle(pc?.name ?: "Your PC", pc?.statusText())
+        }
+        if (noLocalNetwork) {
+            item {
+                Section {
+                    Row2(
+                        "$appName can't reach your PC on Wi-Fi",
+                        "Android needs your OK first. Open the settings, tap Permissions, then allow “Nearby devices”.",
+                        Ico.Wifi,
+                    )
+                    Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 10.dp), horizontalArrangement = Arrangement.End) {
+                        FilledTonalButton(onClick = {
+                            ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}")))
+                        }) { Text("Open settings") }
+                    }
+                }
+            }
         }
         update?.let { u ->
             item {
