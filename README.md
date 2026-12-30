@@ -2,6 +2,8 @@
 
 Twyn connects your Android phone and your Windows PC.
 
+![Twyn on a Windows PC and an Android phone](docs/images/hero.png)
+
 - See your phone's notifications on the PC. Reply to messages from the PC.
 - Send files both ways. Photos land in your Gallery.
 - Share the clipboard. Copy on one device, paste on the other.
@@ -9,10 +11,13 @@ Twyn connects your Android phone and your Windows PC.
 - See image previews in your transfers and history.
 - Use your phone as a touchpad and keyboard for the PC.
 - Search everything you sent in the history.
+- Pick a theme, or use your phone's wallpaper as the background on both devices.
 
 Pair over Wi-Fi. To connect when your devices are on different networks, deploy the optional relay to your own Cloudflare account. Twyn encrypts traffic between paired devices and does not use Bluetooth.
 
 Requirements: Windows 10 or 11, and Android 13 or newer.
+
+![The Dark, Wallpaper, Dusk, Coast and Plain themes on the phone](docs/images/themes.png)
 
 ## Download and install
 
@@ -82,12 +87,17 @@ The phone app asks for each permission with a short explanation. All of them are
 | Local network (Android 17 and later, shown as "Nearby devices") | To reach your PC on your Wi-Fi. Without it Android blocks the connection. | Before you scan the pairing code, or when the app starts if you updated |
 | Nearby Wi-Fi devices | To join the PC's own Wi-Fi when there is no network | Only when you tap **Connect directly** |
 | Photos (all photos) | To notice new screenshots and send them to the PC | Only when you turn on **Send screenshots to the PC**. Choose "Allow all": with limited access Android hides new screenshots. |
+| All files access | To read your wallpaper. Android 13 and later only shows the real wallpaper to apps with this access. | Only when you turn on **Send wallpaper to the PC** or allow it for the **Wallpaper** theme |
 
 Twyn also uses network access, local network discovery and a "connected device" background service. Android grants these at install without asking.
 
-Twyn does **not** need your camera (the QR scanner is part of Google Play services), location, contacts or Bluetooth. It only reads your photos if you turn on sending screenshots, and then only looks at new screenshots.
+Twyn does **not** need your camera (the QR scanner is part of Google Play services), location, contacts or Bluetooth. It only reads your photos if you turn on sending screenshots, and then only looks at new screenshots. All files access is a broad permission, but Twyn only uses it to read your wallpaper.
 
 One Android rule to know: apps can only read the clipboard while they are on screen. To send your phone's clipboard to the PC, tap the **Send clipboard** tile in Quick Settings, use the widget, or tap the button in the app. The other direction, PC to phone, works in the background. Screenshots are the exception: with the setting on, a new screenshot goes to the PC on its own.
+
+## Known issue
+
+Screenshots and copied images larger than about 64 KB only arrive if the other device is connected when you send them. If it isn't, the image is not sent later, but it still appears in the sender's history. Send it again once both devices are connected.
 
 ## Building from source
 
